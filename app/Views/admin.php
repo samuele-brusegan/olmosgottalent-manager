@@ -430,7 +430,7 @@
                         Questo media è già associato allo slot. Confermando verrà aggiunta una seconda occorrenza.
                     </div>
                     <div id="wizard-summary" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-                    <p class="text-sm text-slate-500">Salvando, il media verrà aggiunto allo slot, alla coda come pending e allo schermo selezionato.</p>
+                    <p class="text-sm text-slate-500">Salvando, il media verrà aggiunto alla timeline dello slot sullo schermo selezionato.</p>
                 </section>
             </div>
             <div class="p-5 border-t border-slate-800 flex items-center justify-between">

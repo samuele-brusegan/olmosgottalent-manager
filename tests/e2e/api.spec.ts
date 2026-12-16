@@ -1,20 +1,12 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('API Endpoints', () => {
-  test.skip('should return talent list from API', async ({ request }) => {
-    // API endpoints are tested by PHPUnit - E2E tests focus on UI interactions
-    // This test is skipped to avoid database dependency in E2E tests
-  });
-
-  test.skip('should return screens from API', async ({ request }) => {
-    // API endpoints are tested by PHPUnit - E2E tests focus on UI interactions
-  });
-
-  test.skip('should return queue from API', async ({ request }) => {
-    // API endpoints are tested by PHPUnit - E2E tests focus on UI interactions
-  });
-
-  test.skip('should return notes from API', async ({ request }) => {
-    // API endpoints are tested by PHPUnit - E2E tests focus on UI interactions
-  });
-});
+for (const endpoint of ['talenti', 'screens', 'media', 'notes']) {
+    test(`GET /api/${endpoint} restituisce una lista utilizzabile`, async ({ request }) => {
+        const response = await request.get('/api/' + endpoint);
+        expect(response.ok()).toBeTruthy();
+        const body = await response.json();
+        expect(body.status).toBe('ok');
+        expect(Array.isArray(body.data)).toBe(true);
+        for (const row of body.data) expect(Number(row.id)).toBeGreaterThan(0);
+    });
+}

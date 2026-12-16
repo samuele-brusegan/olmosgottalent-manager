@@ -34,9 +34,8 @@ services:
       MYSQL_USER: olmos_user
     volumes:
       - dbdata:/var/lib/mysql
-      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./test_data.sql:/docker-entrypoint-initdb.d/02-test-data.sql:ro
+      - ./schema_cueflow.sql:/docker-entrypoint-initdb.d/02-cueflow.sql:ro
     networks:
       - stagemaster-network
 

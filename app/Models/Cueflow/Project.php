@@ -165,6 +165,21 @@ class Project
         return $newId;
     }
 
+    /** I percorsi pubblici /media/ puntano al volume montato sotto public. */
+    public static function mediaPath(string $path): ?string
+    {
+        if ($path === '') {
+            return null;
+        }
+        $public = dirname(__DIR__, 3) . '/public';
+        $local = str_starts_with($path, '/media/');
+        $real = realpath($local ? $public . $path : $path);
+        if (!$real || !is_file($real) || ($local && !str_starts_with($real, $public . '/media/'))) {
+            return null;
+        }
+        return $real;
+    }
+
     /** File della libreria del progetto (media.project_id = id). */
     public function library(int $id): array
     {
@@ -174,7 +189,7 @@ class Project
         $stmt->execute([$id]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as &$r) {
-            $r['exists'] = $r['file_path'] ? is_file($r['file_path']) : false;
+            $r['exists'] = self::mediaPath($r['file_path'] ?? '') !== null;
         }
         return $rows;
     }

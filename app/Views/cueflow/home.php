@@ -10,11 +10,23 @@ $projects = $projects ?? [];
 <title>CueFlow — I miei progetti</title>
 <style>
 :root{--bg:#ffffff;--panel:#ffffff;--panel2:#f2f3f5;--border:#e2e4e8;--text:#10152e;--muted:#8a8f9c;--accent:#0057ff;--cyan:#2f9dc4;--navy:#0d1330;--thumb:#d9d9d9;--green:#3fbf3f;--red:#e0492f;--yellow:#c9a227}
+body.dark{--bg:#0a1024;--panel:#111a38;--panel2:#1a2447;--border:rgba(130,160,225,.28);--text:#eef1f8;--muted:#8f9ab8;--thumb:#0b1128}
+body.cards-sm .grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px}
+body.cards-sm .card .thumb{height:96px}
+body.cards-lg .grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:26px}
+body.cards-lg .card .thumb{height:170px}
+body.cards-lg .recents{grid-template-columns:repeat(2,1fr)}
+.set-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+.set-field{min-width:0}.set-field.full{grid-column:1/-1}
+.set-field label{display:block;margin:0 0 4px}
+.set-check{display:flex;align-items:center;gap:8px;min-height:36px}
+.set-check input{width:auto}
+@media(max-width:560px){.set-grid{grid-template-columns:1fr}}
 *{box-sizing:border-box;margin:0}
 body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:16px;padding:18px 32px;background:var(--panel)}
 .brand{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:800;letter-spacing:-.5px}
-.brand .cue{color:var(--navy)}
+.brand .cue{color:var(--text)}
 .brand .flow{color:var(--accent)}
 .brand .mark{width:34px;height:34px;flex:none}
 .spacer{flex:1}
@@ -42,7 +54,7 @@ h2.section{font-size:20px;font-weight:800;margin:26px 0 14px;letter-spacing:-.3p
 .card .menu{position:relative}
 .card .menu .kebab{border:none;background:transparent;padding:2px 4px;color:var(--muted);display:flex}
 .card .menu .kebab:hover{color:var(--text)}
-.card .menu .drop{position:absolute;right:0;top:100%;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(13,19,48,.14);padding:4px;min-width:130px;display:none;z-index:30}
+.card .menu .drop{position:absolute;right:0;top:100%;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(13,19,48,.14);padding:4px;min-width:130px;display:none;z-index:30}
 .card .menu .drop.open{display:block}
 .card .menu .drop div{padding:7px 12px;border-radius:6px;font-size:13px;cursor:pointer}
 .card .menu .drop div:hover{background:var(--panel2)}
@@ -58,20 +70,21 @@ button svg{vertical-align:-2px}
 .empty{color:var(--muted);text-align:center;padding:60px 0}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--navy);color:#fff;border-radius:10px;padding:10px 16px;display:none;z-index:60}
 @media(max-width:900px){.recents{grid-template-columns:1fr}}
-.drop button{display:inline-flex;align-items:center;justify-content:center;padding:8px;background:transparent;color:#18213a;border:0;cursor:pointer}.drop button:hover{background:#e8eef5}
+.drop button{display:inline-flex;align-items:center;justify-content:center;padding:8px;background:transparent;color:var(--text);border:0;cursor:pointer}.drop button:hover{background:var(--panel2)}
 .cue-dialog-layer{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(4,8,20,.72)}.cue-dialog{width:min(440px,100%);padding:22px;border:1px solid var(--border);border-radius:14px;background:var(--panel);color:var(--text);box-shadow:0 20px 60px rgba(0,0,0,.35)}.cue-dialog h2{font-size:17px;margin:0 0 8px}.cue-dialog p{color:var(--muted);font-size:13px;margin:0 0 14px;white-space:pre-wrap}.cue-dialog-input input,.cue-dialog-input select{width:100%;margin-bottom:8px}.cue-dialog-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 </style>
 </head>
 <body>
 <header>
     <span class="brand">
-        <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3C10.6 3 3 10.6 3 20s7.6 17 17 17c5.9 0 11.2-3 14.2-7.6l-5.5-3.2c-1.9 3-5.1 4.8-8.7 4.8-6 0-10.9-4.9-10.9-11S14 9.1 20 9.1c3.6 0 6.8 1.8 8.7 4.8l5.5-3.2C31.2 6 25.9 3 20 3z" fill="#0d1330"/><path d="M18.5 14.5v11l9.5-5.5z" fill="#0057ff"/></svg>
+        <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3C10.6 3 3 10.6 3 20s7.6 17 17 17c5.9 0 11.2-3 14.2-7.6l-5.5-3.2c-1.9 3-5.1 4.8-8.7 4.8-6 0-10.9-4.9-10.9-11S14 9.1 20 9.1c3.6 0 6.8 1.8 8.7 4.8l5.5-3.2C31.2 6 25.9 3 20 3z" style="fill:var(--text)"/><path d="M18.5 14.5v11l9.5-5.5z" style="fill:var(--accent)"/></svg>
         <span><span class="cue">Cue</span><span class="flow">Flow</span></span>
     </span>
     <div class="spacer"></div>
     <input id="search" placeholder="Cerca progetto…" oninput="render()">
     <button class="primary iconbtn" onclick="openCreate()" title="Nuovo progetto"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
     <button class="iconbtn" onclick="importProject()" title="Importa progetto"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+    <button class="iconbtn" onclick="openSettings()" title="Impostazioni" aria-label="Impostazioni"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 <main>
     <div id="recentsWrap" style="display:none">
@@ -93,6 +106,56 @@ button svg{vertical-align:-2px}
         <button class="primary" onclick="saveProject()">Crea</button>
     </div>
 </div></div>
+<div id="setModal" class="modal-bg"><div class="modal" style="width:480px">
+    <h2>Impostazioni home</h2>
+    <div class="set-grid">
+        <div class="set-field">
+            <label for="setTema">Tema</label>
+            <select id="setTema" style="width:100%">
+                <option value="chiaro">Chiaro</option>
+                <option value="scuro">Scuro</option>
+            </select>
+        </div>
+        <div class="set-field">
+            <label for="setAccent">Colore accento</label>
+            <input id="setAccent" type="color" style="width:100%;height:38px">
+        </div>
+        <div class="set-field">
+            <label for="setCard">Dimensione card</label>
+            <select id="setCard" style="width:100%">
+                <option value="compatta">Compatta</option>
+                <option value="normale">Normale</option>
+                <option value="grande">Grande</option>
+            </select>
+        </div>
+        <div class="set-field">
+            <label for="setOrdine">Ordine progetti</label>
+            <select id="setOrdine" style="width:100%">
+                <option value="recenti">Più recenti</option>
+                <option value="alfabeto">Alfabetico</option>
+            </select>
+        </div>
+        <div class="set-field">
+            <label for="setRecCount">Numero recenti</label>
+            <select id="setRecCount" style="width:100%">
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+                <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+            </select>
+        </div>
+        <div class="set-field">
+            <label for="setShowRec">Recenti</label>
+            <div class="set-check"><input id="setShowRec" type="checkbox"><label for="setShowRec" style="margin:0">Mostra sezione recenti</label></div>
+        </div>
+        <div class="set-field">
+            <label for="setShowArch">Archiviati</label>
+            <div class="set-check"><input id="setShowArch" type="checkbox"><label for="setShowArch" style="margin:0">Mostra progetti archiviati</label></div>
+        </div>
+    </div>
+    <div class="row">
+        <button onclick="closeSettings()">Annulla</button>
+        <button class="primary" onclick="saveSettings()">Salva</button>
+    </div>
+</div></div>
 <div id="toast" class="toast"></div>
 
 <script src="/cueflow/dialogs.js?v=<?= (int)filemtime(__DIR__ . '/../../../public/cueflow/dialogs.js') ?>"></script>
@@ -106,6 +169,39 @@ let PROJECTS = <?= json_encode(array_map(function($p){
 const $=s=>document.querySelector(s);
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
 async function api(url,opt){const r=await fetch(url,opt?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(opt)}:undefined);return r.json()}
+const DEF_SETTINGS={tema:'chiaro',accent:'#0057ff',card:'normale',ordine:'recenti',recents:true,recCount:3,archiviati:true};
+let SETTINGS={...DEF_SETTINGS};
+try{SETTINGS={...DEF_SETTINGS,...JSON.parse(localStorage.getItem('cueflow.home')||'{}')}}catch(e){}
+function applySettings(){
+    document.body.classList.toggle('dark',SETTINGS.tema==='scuro');
+    document.body.classList.toggle('cards-sm',SETTINGS.card==='compatta');
+    document.body.classList.toggle('cards-lg',SETTINGS.card==='grande');
+    document.documentElement.style.setProperty('--accent',SETTINGS.accent);
+}
+function openSettings(){
+    $('#setTema').value=SETTINGS.tema;
+    $('#setAccent').value=SETTINGS.accent;
+    $('#setCard').value=SETTINGS.card;
+    $('#setOrdine').value=SETTINGS.ordine;
+    $('#setRecCount').value=String(SETTINGS.recCount);
+    $('#setShowRec').checked=!!SETTINGS.recents;
+    $('#setShowArch').checked=!!SETTINGS.archiviati;
+    $('#setModal').classList.add('open');
+}
+function closeSettings(){$('#setModal').classList.remove('open')}
+function saveSettings(){
+    SETTINGS={
+        tema:['chiaro','scuro'].includes($('#setTema').value)?$('#setTema').value:'chiaro',
+        accent:$('#setAccent').value||DEF_SETTINGS.accent,
+        card:['compatta','normale','grande'].includes($('#setCard').value)?$('#setCard').value:'normale',
+        ordine:$('#setOrdine').value==='alfabeto'?'alfabeto':'recenti',
+        recCount:Math.min(6,Math.max(1,parseInt($('#setRecCount').value,10)||3)),
+        recents:$('#setShowRec').checked,
+        archiviati:$('#setShowArch').checked,
+    };
+    localStorage.setItem('cueflow.home',JSON.stringify(SETTINGS));
+    applySettings();render();closeSettings();toast('Impostazioni salvate');
+}
 function cardHtml(p){
     const badges=[];
     if(p.archived)badges.push('<span class="badge">archiviato</span>');
@@ -131,11 +227,12 @@ function cardHtml(p){
 }
 function render(){
     const q=($('#search').value||'').toLowerCase();
-    const list=PROJECTS.filter(p=>p.nome.toLowerCase().includes(q));
+    let list=PROJECTS.filter(p=>(SETTINGS.archiviati||!p.archived)&&p.nome.toLowerCase().includes(q));
+    if(SETTINGS.ordine==='alfabeto')list=[...list].sort((a,b)=>a.nome.localeCompare(b.nome,'it'));
     $('#empty').style.display=list.length?'none':'block';
     $('#grid').innerHTML=list.map(cardHtml).join('');
-    const rec=[...PROJECTS].filter(p=>!p.archived).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at))).slice(0,3);
-    $('#recentsWrap').style.display=(!q&&rec.length)?'block':'none';
+    const rec=[...PROJECTS].filter(p=>!p.archived&&(SETTINGS.archiviati||!p.archived)).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at))).slice(0,SETTINGS.recCount||3);
+    $('#recentsWrap').style.display=(!q&&SETTINGS.recents&&rec.length)?'block':'none';
     $('#recents').innerHTML=rec.map(cardHtml).join('');
 }
 function toggleMenu(e,id){
@@ -162,6 +259,7 @@ async function projectAction(id,act){
     else if(act==='delete'){if(await cueDialog({title:'Elimina progetto',message:'Eliminare «'+p.nome+'»? L’operazione non è reversibile.',danger:true,confirmLabel:'Elimina'})){await api('/api/cueflow/project/delete',{id});PROJECTS=PROJECTS.filter(x=>x.id!==id);render()}}
 }
 function importProject(){toast('Importazione progetti: in arrivo (fase 3)')}
+applySettings();
 render();
 </script>
 </body>

@@ -46,6 +46,7 @@ const ICONS = {
     audio: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
     back: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
     chevdown: '<polyline points="6 9 12 15 18 9"/>',
+    monitor: '<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
 };
 function icon(n, sz) {
     sz = sz || 14;
@@ -108,10 +109,10 @@ async function boot() {
 }
 
 /* ---------- barra di stato comune ---------- */
-async function updateStatusBar() {
+async function updateStatusBar(snapshot) {
     const sb = $('#statusbar'); if (!sb) return;
     try {
-        const st = await api(`/api/cueflow/execution/state?project_id=${CF.projectId}`);
+        const st = snapshot || await api(`/api/cueflow/execution/state?project_id=${CF.projectId}`);
         const badge = $('#execBadge');
         const s = st.scaletta_stato;
         badge.textContent = s === 'esecuzione' ? 'IN ESECUZIONE' : s === 'pausa' ? 'IN PAUSA' : 'FERMA';
@@ -122,16 +123,20 @@ async function updateStatusBar() {
 }
 
 /* =================== SCALETTA =================== */
-let SC_ITEMS = [], SC_SCREENS = [], SC_ZOOM = 60; // px per secondo
+let SC_ITEMS = [];
 
 async function initScaletta() {
     const page = $('#page');
-    page.innerHTML = `<div class="sequence-page"><div class="sequence-heading"><div><h2>Scaletta</h2><p>Ordina le scene dello spettacolo: ogni scena parte quando la precedente termina. Puoi inserire una pausa con schermo nero.</p></div><div class="spacer"></div><button class="primary" onclick="scSave()" title="Salva scaletta" aria-label="Salva scaletta">${icon('save',18)}</button></div>
-        <div id="scLegacy" class="sequence-legacy hidden">Questa scaletta usa la programmazione precedente. Il salvataggio la convertirà in una sequenza; gli elementi diversi da scene e pause vanno rimossi prima del salvataggio.</div>
-        <div class="sequence-tools"><select id="scSceneChoice" aria-label="Scena da aggiungere">${CF.scenes.map(s => `<option value="${s.id}">${esc(s.nome)}</option>`).join('')}</select><button onclick="scAdd('scene')" title="Aggiungi scena" aria-label="Aggiungi scena">${icon('plus')}</button><button onclick="scAdd('delay')" title="Aggiungi pausa a schermo nero" aria-label="Aggiungi pausa a schermo nero">${icon('pause')}</button><button onclick="scAdd('manual_pause')" title="Aggiungi pausa manuale a schermo nero" aria-label="Aggiungi pausa manuale a schermo nero">${icon('stop')}</button></div>
-        <div id="scSequence" class="sequence-list"></div><p class="sequence-help">Le modifiche vengono applicate quando salvi. Una scena con contenuti senza durata definita prosegue finché non viene interrotta dalla regia.</p></div>`;
+    page.innerHTML = `<div class="sequence-page"><div class="sequence-heading"><div><h2>Scaletta</h2><p id="scHelp"></p></div><div class="spacer"></div><button class="primary" onclick="scSave()" title="Salva scaletta" aria-label="Salva scaletta">${icon('save',18)}</button></div>
+        <div class="sequence-tools">
+            <select id="scMode" aria-label="Modalità scaletta" onchange="renderScaletta()">
+                <option value="sequence">Sequenza</option><option value="timeline">Timeline</option>
+            </select>
+            <select id="scSceneChoice" aria-label="Scena da aggiungere">${CF.scenes.map(s => `<option value="${s.id}">${esc(s.nome)}</option>`).join('')}</select><button onclick="scAdd('scene')" title="Aggiungi scena" aria-label="Aggiungi scena">${icon('plus')}</button><button onclick="scAdd('delay')" title="Aggiungi pausa a schermo nero" aria-label="Aggiungi pausa a schermo nero">${icon('pause')}</button><button onclick="scAdd('manual_pause')" title="Aggiungi pausa manuale a schermo nero" aria-label="Aggiungi pausa manuale a schermo nero">${icon('stop')}</button></div>
+        <div id="scTimeline"></div><div id="scSequence" class="sequence-list"></div><p class="sequence-help">Le modifiche vengono applicate quando salvi. Una scena con contenuti senza durata definita prosegue finché non viene interrotta dalla regia.</p></div>`;
     const r = await api(`/api/cueflow/scaletta?project_id=${CF.projectId}`);
     SC_ITEMS = r.data || [];
+    $('#scMode').value = SC_ITEMS.some(i => !i.config?.sequenza) ? 'timeline' : 'sequence';
     renderScaletta();
 }
 function scEffectiveStart(it, all) {
@@ -140,16 +145,44 @@ function scEffectiveStart(it, all) {
     return eff;
 }
 function scTipoLabel(t) { return { scene: 'Scena', delay: 'Pausa a tempo', manual_pause: 'Pausa manuale', note: 'Nota', screensaver: 'Salvaschermo', clock: 'Orologio', gobbo: 'Gobbo' }[t] || t; }
+function renderSchedule(timed) {
+    const chart = $('#scTimeline');
+    chart.hidden = !timed || !SC_ITEMS.length;
+    if (chart.hidden) return;
+    const rows = SC_ITEMS.map(item => {
+        const scene = CF.scenes.find(s => s.id == item.scene_id);
+        return {
+            start: scEffectiveStart(item, SC_ITEMS),
+            infinite: !!scene?.indefinite,
+            duration: Number(scene?.durata ?? item.durata_sec) || 0,
+            name: scene?.nome || scTipoLabel(item.tipo),
+            color: scene ? sceneColor(scene, CF.scenes) : '#344463'
+        };
+    });
+    const end = Math.max(10, ...rows.map(row => row.start + (row.infinite ? 10 : row.duration)));
+    chart.innerHTML = rows.map(row => `<div class="sc-track">
+        <span>${row.infinite ? '∞ ' : ''}${esc(row.name)} · ${fmtT(row.start)}</span>
+        <div><i style="left:${100 * row.start / end}%;width:${100 * (row.infinite ? end - row.start : row.duration) / end}%;background:${row.color}"></i></div>
+    </div>`).join('');
+}
 function renderScaletta() {
     const root = $('#scSequence'); if (!root) return;
-    $('#scLegacy').classList.toggle('hidden', !SC_ITEMS.some(i => !i.config?.sequenza));
+    const timed = $('#scMode').value === 'timeline';
+    $('#scHelp').textContent = timed
+        ? 'Imposta gli inizi in secondi. Le scene possono sovrapporsi. Un ritardo sposta gli avvii successivi.'
+        : 'Ogni scena parte quando la precedente termina. Le pause oscurano lo schermo.';
+    renderSchedule(timed);
     root.innerHTML = SC_ITEMS.map((item, index) => {
         const scene = CF.scenes.find(s => s.id == item.scene_id);
         const label = item.tipo === 'scene' ? (scene?.nome || item.scene_nome || 'Scena non disponibile') : scTipoLabel(item.tipo);
         const color = scene ? sceneColor(scene, CF.scenes) : '#344463';
-        let info = item.tipo === 'scene' ? (scene?.durata == null ? 'Durata non determinata' : 'Durata ' + fmtT(scene.durata)) : item.tipo === 'manual_pause' ? 'Schermo nero fino a Prosegui' : item.tipo === 'delay' ? 'Schermo nero per il tempo indicato' : 'Elemento della scaletta precedente';
+        let info = item.tipo === 'scene' ? (scene?.indefinite ? '∞ Fino al comando manuale' : 'Durata ' + fmtT(scene?.durata || 0)) : item.tipo === 'manual_pause' ? 'Schermo nero fino a Prosegui' : item.tipo === 'delay' ? 'Schermo nero per il tempo indicato' : 'Elemento della scaletta precedente';
+        if (timed && item.tipo === 'delay') info = 'Ritardo degli avvii';
+        if (timed && item.tipo === 'manual_pause') info = 'Attende il comando Prosegui';
+        const start = timed ? `<label class="sequence-duration">Inizio (s) <input type="number" min="0" step="0.1" value="${Number(item.inizio_sec || 0)}" oninput="SC_ITEMS[${index}].inizio_sec=this.value;renderSchedule(true)"></label>` : '';
         const duration = item.tipo === 'delay' ? `<label class="sequence-duration">Secondi <input type="number" min="0.5" step="0.5" value="${Number(item.durata_sec) || 5}" onchange="scSetDuration(${index},this.value)"></label>` : '';
-        return `<div class="card sequence-item ${scene ? 'sequence-scene' : ''}" style="--seq-color:${color};--seq-text:${colorText(color)}"><span class="sequence-number">${index + 1}</span><div class="sequence-name"><b>${esc(label)}</b><small>${esc(info)}</small></div>${duration}<div class="sequence-actions"><button class="small" onclick="scMove(${index},-1)" title="Sposta su" aria-label="Sposta su" ${index === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="small" onclick="scMove(${index},1)" title="Sposta giù" aria-label="Sposta giù" ${index === SC_ITEMS.length - 1 ? 'disabled' : ''}>${icon('down')}</button><button class="small danger" onclick="scRemove(${index})" title="Rimuovi dalla scaletta" aria-label="Rimuovi dalla scaletta">${icon('trash')}</button></div></div>`;
+        const openScene = scene ? ` onclick="location.href='/project?id=${CF.projectId}&page=scene&scene=${scene.id}'" style="cursor:pointer" title="Apri scena"` : '';
+        return `<div class="card sequence-item ${scene ? 'sequence-scene' : ''}" style="--seq-color:${color};--seq-text:${colorText(color)}"><span class="sequence-number">${index + 1}</span><div class="sequence-name"${openScene}><b>${esc(label)}</b><small>${esc(info)}</small></div>${start}${duration}<div class="sequence-actions"><button class="small" onclick="scMove(${index},-1)" title="Sposta su" aria-label="Sposta su" ${index === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="small" onclick="scMove(${index},1)" title="Sposta giù" aria-label="Sposta giù" ${index === SC_ITEMS.length - 1 ? 'disabled' : ''}>${icon('down')}</button><button class="small danger" onclick="scRemove(${index})" title="Rimuovi dalla scaletta" aria-label="Rimuovi dalla scaletta">${icon('trash')}</button></div></div>`;
     }).join('') || '<div class="card sequence-empty">La scaletta è vuota. Seleziona una scena e aggiungila.</div>';
 }
 function scAdd(tipo) {
@@ -165,12 +198,16 @@ function scMove(index, delta) {
     [SC_ITEMS[index], SC_ITEMS[to]] = [SC_ITEMS[to], SC_ITEMS[index]]; renderScaletta();
 }
 function scRemove(index) { SC_ITEMS.splice(index, 1); renderScaletta(); }
-function scSetDuration(index, value) { SC_ITEMS[index].durata_sec = Number(value); }
+function scSetDuration(index, value) { SC_ITEMS[index].durata_sec = Number(value); renderSchedule($('#scMode').value === 'timeline'); }
 async function scSave() {
-    if (SC_ITEMS.some(i => !['scene', 'delay', 'manual_pause'].includes(i.tipo))) return toast('Rimuovi gli elementi precedenti diversi da scene e pause prima di convertire la scaletta.', true);
+    const timed = $('#scMode').value === 'timeline';
+    if (timed && SC_ITEMS.some(i => i.inizio_sec === '' || !Number.isFinite(Number(i.inizio_sec ?? 0)) || Number(i.inizio_sec) < 0)) return toast('Indica un inizio valido per ogni elemento.', true);
+    if (!timed && SC_ITEMS.some(i => !['scene', 'delay', 'manual_pause'].includes(i.tipo))) return toast('Rimuovi gli elementi precedenti diversi da scene e pause prima di convertire la scaletta.', true);
     if (SC_ITEMS.some(i => i.tipo === 'delay' && (!Number.isFinite(Number(i.durata_sec)) || Number(i.durata_sec) <= 0))) return toast('La durata della pausa deve essere maggiore di zero.', true);
-    if (SC_ITEMS.some(i => !i.config?.sequenza) && !await cueDialog({ title: 'Converti scaletta', message: 'Gli orari e le sovrapposizioni precedenti saranno sostituiti dall’ordine mostrato. Le scene partiranno una alla volta.', confirmLabel: 'Converti e salva' })) return;
-    const items = SC_ITEMS.map((it, i) => ({ tipo: it.tipo, scene_id: it.scene_id || null, inizio_sec: 0, durata_sec: it.tipo === 'delay' ? Number(it.durata_sec) : null, config: { sequenza: true }, ordine: i, priorita: 'normale', ripresa: 'esegui' }));
+    if (!timed && SC_ITEMS.some(i => !i.config?.sequenza || Number(i.inizio_sec) > 0) && !await cueDialog({ title: 'Converti scaletta', message: 'Gli orari e le sovrapposizioni precedenti saranno sostituiti dall’ordine mostrato. Le scene partiranno una alla volta.', confirmLabel: 'Converti e salva' })) return;
+    const items = timed ? SC_ITEMS.map((it, i) => ({
+        ...it, ordine: i, inizio_sec: Number(it.inizio_sec ?? 0), config: { ...it.config, sequenza: false }
+    })) : SC_ITEMS.map((it, i) => ({ tipo: it.tipo, scene_id: it.scene_id || null, inizio_sec: 0, durata_sec: it.tipo === 'delay' ? Number(it.durata_sec) : null, config: { sequenza: true }, ordine: i, priorita: 'normale', ripresa: 'esegui' }));
     const r = await api('/api/cueflow/scaletta/items-save', { project_id: CF.projectId, items });
     if (r.ok) { toast('Scaletta salvata'); const fresh = await api(`/api/cueflow/scaletta?project_id=${CF.projectId}`); SC_ITEMS = fresh.data || []; renderScaletta(); } else toast(r.error || 'Errore', true);
 }
@@ -199,7 +236,7 @@ function renderSceneList() {
                 <b>${esc(s.nome)}</b>
             </div>
             <div class="meta" style="color:var(--muted);font-size:12px;margin-top:6px">
-                ${s.items?.length || 0} contenuti • ${s.durata ? fmtT(s.durata) : 'durata non determinata'}
+                ${s.items?.length || 0} contenuti • ${s.indefinite ? '∞ Manuale' : fmtT(s.durata || 0)}
                 ${s.descrizione ? '<br>' + esc(s.descrizione) : ''}
             </div>
             <div style="margin-top:10px;display:flex;gap:6px" onclick="event.stopPropagation()">
@@ -245,9 +282,9 @@ async function initSceneEditor(sceneId) {
         <div class="ed-menu-anchor"><button id="edAddButton" onclick="edAddMenu(event)" title="Aggiungi contenuto" aria-label="Aggiungi contenuto" aria-expanded="false">${icon('plus')}</button>
         <div id="edAddMenu" class="ed-add-menu hidden" role="menu">
             <div class="ed-menu-label">Contenuti</div>
-            ${['video','image','audio'].map(t => `<button role="menuitem" onclick="edAddMedia('${t}')">${({video:'Video',image:'Immagine',audio:'Audio'})[t]}</button>`).join('')}
+            ${elementMenu(['video','image','audio'], 'edAddMedia')}
             <div class="ed-menu-label">Elementi</div>
-            ${['delay','note','screensaver','clock','gobbo'].map(t => `<button role="menuitem" onclick="edAddElement('${t}')">${({delay:'Ritardo',note:'Nota',screensaver:'Salvaschermo',clock:'Orologio',gobbo:'Gobbo'})[t]}</button>`).join('')}
+            ${elementMenu(['delay','note','screensaver','clock','gobbo'], 'edAddElement')}
         </div></div>
         <button onclick="edSave()" class="primary" title="Salva scena" aria-label="Salva scena">${icon('save')}</button>
     </div>
@@ -259,6 +296,107 @@ async function initSceneEditor(sceneId) {
     <div class="card" style="padding:0;overflow:auto"><div id="edTimeline" style="position:relative;min-width:100%;height:380px"></div></div>
     <div id="edProps" style="margin-top:12px"></div>`;
     renderSceneEditor();
+    const edBox = page.querySelector('#edTimeline')?.closest('.card');
+    if (edBox) {
+        if (window._edRO) window._edRO.disconnect();
+        let lastW = Math.round(edBox.clientWidth), resizeTimer = null;
+        window._edRO = new ResizeObserver(() => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => {
+                if (!$('#edTimeline')) { window._edRO.disconnect(); return; }
+                const w = Math.round(edBox.clientWidth);
+                if (Math.abs(w - lastW) > 4) { lastW = w; renderSceneEditor(); }
+            }, 150);
+        });
+        window._edRO.observe(edBox);
+    }
+}
+
+const ELEMENTS = {
+    video: ['Video', 'film', '#78adff'],
+    image: ['Immagine', 'image', '#54dfbd'],
+    audio: ['Audio', 'audio', '#c4a0ff'],
+    delay: ['Ritardo', 'pause', '#ffab69'],
+    note: ['Nota', 'message', '#ffe076'],
+    screensaver: ['Salvaschermo', 'blackscreen', '#fc92bc'],
+    clock: ['Orologio', 'clock', '#65dafa'],
+    gobbo: ['Gobbo', 'gobbo', '#bbe777']
+};
+
+function elementMenu(types, action) {
+    return types.map(type => {
+        const [label, glyph, color] = ELEMENTS[type];
+        return `<button role="menuitem" onclick="${action}('${type}')"><span style="color:${color}">${icon(glyph,16)}</span>${label}</button>`;
+    }).join('');
+}
+
+function previewPath(item) {
+    return item.file_path || item.config?.file_path || (item.tipo === 'screensaver' && CF.screensaver) || '';
+}
+
+function previewVideoUrl(item) {
+    const path = previewPath(item);
+    const stamp = Math.min(1, Number(item.durata_sec || 4) / 4);
+    return esc(mediaUrl(path).split('#')[0]) + '#t=' + stamp;
+}
+
+function previewContent(item) {
+    const path = previewPath(item);
+    const src = esc(mediaUrl(path));
+    const cfg = item.config || {};
+    if (item.tipo === 'clock') return `<time>${new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})}</time>`;
+    if (item.tipo === 'delay') return `<p>Ritardo di ${Number(item.durata_sec)} s</p>`;
+    if (item.tipo === 'gobbo') {
+        const text = CF.gobboTexts.find(t => t.id == (cfg.text_id || cfg.gobbo_text_id));
+        return `<p>${esc(cfg.testo || text?.testo || 'Copione assente')}</p>`;
+    }
+    if (!src) return '<p>File non configurato</p>';
+    if (item.tipo === 'audio') return `<p>${esc(CF.fileNames?.[path] || path.split('/').pop())}</p><audio controls muted preload="metadata" src="${src}"></audio>`;
+    if (item.tipo === 'video' || /\.(mp4|mov|webm|m4v|mkv|avi)$/i.test(path)) {
+        return `<video muted playsinline controls preload="metadata" src="${previewVideoUrl(item)}"></video>`;
+    }
+    return `<img alt="${esc(path.split('/').pop())}" src="${src}">`;
+}
+
+function previewScene(id) {
+    const scene = CF.scenes.find(s => s.id === id);
+    const items = scene.items || [];
+    const dialog = document.createElement('dialog');
+    dialog.className = 'scene-preview';
+    dialog.setAttribute('aria-labelledby', 'previewName');
+    const notes = items.filter(it => it.tipo === 'note');
+    const time = it => {
+        const seconds = scEffectiveStart(it, items);
+        return Number.isInteger(seconds) ? fmtTShort(seconds) : seconds.toLocaleString('it-IT') + ' s';
+    };
+    dialog.innerHTML = `<header><div><small>PRIMA DELL’AVVIO · ${scene.indefinite ? '∞ Manuale' : fmtT(scene.durata)}</small>
+        <h2 id="previewName">${esc(scene.nome)}</h2></div>
+        <button aria-label="Chiudi anteprima" autofocus>${icon('x',18)}</button></header>
+        <div class="preview-body">
+        ${scene.descrizione ? `<p>${esc(scene.descrizione)}</p>` : ''}
+        ${notes.length ? `<section class="preview-notes"><h3>${icon('message')} Note di regia</h3>${notes.map(it =>
+            `<p><b>${time(it)}</b> ${esc(it.config?.text || it.config?.testo || 'Nota')}</p>`).join('')}</section>` : ''}
+        <div class="preview-grid">${items.filter(it => it.tipo !== 'note').map(it => {
+            const [label, glyph, color] = ELEMENTS[it.tipo];
+            const ids = it.config?.screen_ids || [it.screen_id || it.config?.screen_id];
+            const target = it.tipo === 'audio' ? 'Audio principale' : it.tipo === 'delay' ? '' :
+                CF.screens.filter(sc => ids.map(Number).includes(sc.id)).map(sc => sc.nome).join(', ');
+            return `<article><h3 style="color:${color}">${icon(glyph,16)} ${label} · ${time(it)}</h3>
+                <div class="preview-media">${previewContent(it)}</div>
+                <small>${esc(target)} ${it.durata_sec == null ? '∞' : Number(it.durata_sec) + ' s'}</small></article>`;
+        }).join('')}</div>
+        ${items.length ? '' : 'Scena vuota'}
+        <small>Anteprima locale. Le uscite restano invariate.</small></div>`;
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.addEventListener('close', () => {
+        dialog.querySelectorAll('video,audio').forEach(media => media.pause());
+        dialog.remove();
+    });
+    dialog.addEventListener('error', event => {
+        if (event.target.matches('video,audio,img')) event.target.replaceWith('Anteprima non disponibile');
+    }, true);
+    document.body.append(dialog);
+    dialog.showModal();
 }
 
 function edAddMenu(event) {
@@ -292,52 +430,79 @@ function edFileStatus(path) {
 }
 function edItems() { return ED.scene.items || []; }
 const ED_LANE_H = 44;
+function edEffectiveStart(it) {
+    let eff = parseFloat(it.inizio_sec || 0);
+    if (it.tipo !== 'delay') for (const d of edItems()) {
+        if (d.tipo === 'delay' && (d.config?.scope || 'global') === 'global' && parseFloat(d.inizio_sec) <= parseFloat(it.inizio_sec)) eff += parseFloat(d.durata_sec || 0);
+    }
+    return eff;
+}
 function edMaxTime() {
-    return Math.max(60, ...edItems().map(i => parseFloat(i.inizio_sec || 0) + parseFloat(i.durata_sec || 60)));
+    return Math.max(60, ...edItems().map(i => edEffectiveStart(i) + parseFloat(i.durata_sec || 60)));
 }
 
 function renderSceneEditor() {
     const tl = $('#edTimeline'); if (!tl || !ED) return;
-    const pxSec = 8; // zoom scena
+    const box = tl.closest('.card') || tl.parentElement;
+    const W = Math.max(500, box ? box.clientWidth - 2 : 900);
     const maxT = edMaxTime();
-    const W = Math.max(900, maxT * pxSec + 200);
+    const padT = maxT * 1.12 + 12; // margine di coda dopo l'ultimo elemento
+    const pxSec = (W - 100) / padT; // zoom adattivo: la timeline riempie sempre la larghezza, senza scroll
+    window._edPxSec = pxSec;
+    const NICE_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
+    const minorStep = NICE_STEPS.find(s => s * pxSec >= 70) || 3600;
+    const labelStep = minorStep * 2;
+    const tEnd = Math.ceil(padT / minorStep) * minorStep;
     const screens = CF.screens;
-    const lanes = [...screens.map(s => ({ key: 'screen:' + s.id, label: s.nome, screen: s })), { key: 'gobbo', label: 'Gobbo' }, { key: 'audio', label: 'Audio' }, { key: 'other', label: 'Note e comandi' }];
-    tl.style.height = Math.max(220, 30 + lanes.length * ED_LANE_H) + 'px';
-    let html = `<div style="position:absolute;inset:0;width:${W}px">`;
-    lanes.forEach((lane, li) => {
-        const y = 26 + li * ED_LANE_H;
-        html += `<div style="position:absolute;left:0;top:${y - 20}px;font-size:11px;color:var(--muted);width:90px;overflow:hidden">${esc(lane.label)}</div>`;
-        html += `<div class="ed-lane" ${lane.screen ? `data-screen-id="${lane.screen.id}"` : ''} style="position:absolute;left:100px;right:0;top:${y}px;height:${ED_LANE_H}px;border-top:1px solid var(--border)"></div>`;
+    const lanes = [
+        ...screens.map(s => ({ key: 'screen:' + s.id, label: s.nome, icon: 'monitor', screen: s })),
+        { key: 'gobbo', label: 'Gobbo', icon: 'gobbo', sep: true },
+        { key: 'audio', label: 'Audio', icon: 'audio' },
+        { key: 'note', label: 'Note', icon: 'message' },
+        { key: 'delay', label: 'Ritardi', icon: 'pause' },
+    ];
+    let laneY = 26;
+    lanes.forEach(lane => { lane.y = laneY; laneY += ED_LANE_H + (lane.sep ? 18 : 0); });
+    window._edLanes = lanes;
+    tl.style.height = Math.max(220, laneY + 8) + 'px';
+    let html = `<div style="position:absolute;inset:0;width:${W}px;overflow:hidden">`;
+    lanes.forEach(lane => {
+        const y = lane.y;
+        html += `<div class="ed-lane-label" style="position:absolute;left:2px;top:${y}px;height:${ED_LANE_H}px">${icon(lane.icon,15)}<span>${esc(lane.label)}</span></div>`;
+        html += `<div class="ed-lane${lane.screen ? '' : ' ed-lane-overlay'}" ${lane.screen ? `data-screen-id="${lane.screen.id}"` : ''} style="position:absolute;left:100px;right:0;top:${y}px;height:${ED_LANE_H}px;border-top:${lane.sep ? '2px' : '1px'} solid var(--border)"></div>`;
         // tacche
-        for (let t = 0; t <= maxT; t += 30) {
-            html += `<div style="position:absolute;top:${y - 20}px;left:${100 + t * pxSec}px;font-size:9px;color:var(--border);border-left:1px solid var(--border);height:${ED_LANE_H - 8}px"></div>`;
+        for (let t = 0; t <= tEnd; t += minorStep) {
+            html += `<div style="position:absolute;top:${y}px;left:${100 + t * pxSec}px;font-size:9px;color:var(--border);border-left:1px solid var(--border);height:${ED_LANE_H - 8}px"></div>`;
         }
     });
     // overhead: header tempi
-    for (let t = 0; t <= maxT; t += 60) {
+    for (let t = 0; t <= tEnd; t += labelStep) {
         html += `<div style="position:absolute;top:4px;left:${100 + t * pxSec}px;font-size:10px;color:var(--muted)">${fmtTShort(t)}</div>`;
     }
     // elementi
     edItems().forEach((it, idx) => {
+        if (it.tipo === 'delay' && (it.config?.scope || 'global') !== 'lane') return;
         const screenId = it.screen_id || it.config?.screen_id || it.config?.screen_ids?.[0];
-        const key = it.tipo === 'audio' ? 'audio' : it.tipo === 'gobbo' && it.config?.mode !== 'fullscreen' ? 'gobbo' : ['note', 'delay'].includes(it.tipo) ? 'other' : 'screen:' + screenId;
+        const key = it.tipo === 'audio' ? 'audio' : it.tipo === 'gobbo' && it.config?.mode !== 'fullscreen' ? 'gobbo' : ['note', 'delay'].includes(it.tipo) ? it.tipo : 'screen:' + screenId;
         const laneIdx = lanes.findIndex(l => l.key === key);
-        const li = laneIdx >= 0 ? laneIdx : lanes.length - 1;
-        const y = 26 + li * ED_LANE_H + 4;
-        const x = 100 + parseFloat(it.inizio_sec || 0) * pxSec;
-        const w = Math.max(24, parseFloat(it.durata_sec || 30) * pxSec);
-        const label = edItemLabel(it);
+        const lane = lanes[laneIdx >= 0 ? laneIdx : lanes.length - 1];
+        const y = lane.y + 4;
+        const x = 100 + edEffectiveStart(it) * pxSec;
+        const infinite = it.durata_sec == null && !['note', 'delay'].includes(it.tipo);
+        const w = infinite ? Math.max(30, W - x - 4) : Math.max(30, parseFloat(it.durata_sec || 30) * pxSec);
+        const fadePx = Math.round(Math.min(220, Math.max(80, window.innerWidth * 0.08)));
+        const fade = infinite ? `;mask-image:linear-gradient(to right,#000 calc(100% - ${fadePx}px),transparent 100%);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - ${fadePx}px),transparent 100%)` : '';
+        const label = (infinite ? '∞ ' : '') + edItemLabel(it);
         const path = it.file_path || it.config?.file_path;
         const missing = path && ED.fileStatus[path] === false ? `<span class="file-missing" title="File non trovato sul server" aria-label="File non trovato sul server">${icon('missing', 14)}</span> ` : '';
-        const bg = it.tipo === 'delay' ? '#8a6d3b' : it.tipo === 'audio' ? '#7a4d8a' : '#3d8bfd';
-        html += `<div class="ed-item" role="button" tabindex="0" data-idx="${idx}" style="position:absolute;top:${y}px;left:${x}px;width:${w}px;height:${ED_LANE_H - 16}px;background:${bg};border-radius:4px;padding:2px 6px;font-size:11px;overflow:hidden;white-space:nowrap;cursor:grab;border:1px solid rgba(0,0,0,.3)" title="${esc(label)}">${missing}${esc(label)}</div>`;
+        const [typeLabel, glyph, bg] = ELEMENTS[it.tipo];
+        html += `<div class="ed-item" data-type="${it.tipo}" role="button" tabindex="0" data-idx="${idx}" style="position:absolute;top:${y}px;left:${x}px;width:${w}px;height:${ED_LANE_H - 16}px;background:${bg};border-radius:4px;padding:2px 6px;font-size:11px;overflow:hidden;white-space:nowrap;cursor:grab;border:1px solid rgba(0,0,0,.3)${fade}" title="${typeLabel} · ${esc(label)}">${missing}${icon(glyph,14)} ${esc(label)}</div>`;
     });
     // ritardi globali: banda in alto
     edItems().filter(i => i.tipo === 'delay' && (i.config?.scope || 'global') === 'global').forEach(it => {
         const x = 100 + parseFloat(it.inizio_sec || 0) * pxSec;
         const w = Math.max(20, parseFloat(it.durata_sec || 0) * pxSec);
-        html += `<div style="position:absolute;top:14px;left:${x}px;width:${w}px;height:8px;background:#8a6d3b;border-radius:3px" title="Ritardo globale"></div>`;
+        html += `<div style="position:absolute;top:14px;left:${x}px;width:${w}px;height:8px;background:${ELEMENTS.delay[2]};border-radius:3px" title="Ritardo globale"></div>`;
     });
     html += `</div>`;
     tl.innerHTML = html;
@@ -346,17 +511,18 @@ function renderSceneEditor() {
         node.addEventListener('pointerdown', e => edDrag(e, +node.dataset.idx));
         node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); edSelect(+node.dataset.idx); } });
     });
-    const duration = ED.scene.durata;
-    $('#edDur').textContent = duration == null ? 'Durata non determinata' : 'Durata salvata: ' + fmtT(duration);
+    const infinite = edItems().some(i => !['note','delay'].includes(i.tipo) && i.durata_sec == null);
+    const duration = Math.max(0, ...edItems().map(i => edEffectiveStart(i) + Number(i.durata_sec || 0)));
+    $('#edDur').textContent = infinite ? '∞ Fino al comando manuale' : 'Durata: ' + fmtT(duration);
 }
 
 function edItemLabel(it) {
     if (it.tipo === 'delay') return fmtTShort(it.durata_sec || 0);
-    if (it.tipo === 'note') return (it.config?.text || 'Nota').slice(0, 22);
+    if (it.tipo === 'note') return (it.config?.text || it.config?.testo || 'Nota').slice(0, 22);
     if (it.tipo === 'screensaver') return 'Salvaschermo';
     if (it.tipo === 'clock') return 'Orologio';
     if (it.tipo === 'gobbo') return 'Gobbo';
-    const f = (it.file_path || '').split('/').pop() || it.tipo;
+    const f = ED.library.find(file => file.file_path === it.file_path)?.file_name || (it.file_path || '').split('/').pop() || it.tipo;
     return `${f}`.slice(0, 30);
 }
 
@@ -382,7 +548,7 @@ function edDrag(e, idx) {
     e.preventDefault(); e.stopPropagation();
     if (window._edIdx != null && $('#pInizio')) edReadProps(window._edIdx);
     const it = edItems()[idx]; if (!it) return;
-    const startX = e.clientX, startY = e.clientY, orig = parseFloat(it.inizio_sec || 0), pxSec = 8;
+    const startX = e.clientX, startY = e.clientY, orig = parseFloat(it.inizio_sec || 0), pxSec = window._edPxSec || 8;
     const node = e.currentTarget, timeline = $('#edTimeline');
     let moved = false, targetScreen = null;
     function mv(ev) {
@@ -392,10 +558,12 @@ function edDrag(e, idx) {
         node.style.left = (100 + it.inizio_sec * pxSec) + 'px';
         targetScreen = null;
         const rect = timeline.getBoundingClientRect();
-        const laneIndex = Math.floor((ev.clientY - rect.top - 26) / ED_LANE_H);
+        const relY = ev.clientY - rect.top;
+        const edLanes = window._edLanes || [];
+        const laneIndex = edLanes.findIndex(l => relY >= l.y && relY < l.y + ED_LANE_H);
         if (edScreenMovable(it) && ev.clientX >= rect.left + 100 && ev.clientX <= rect.right && laneIndex >= 0 && laneIndex < CF.screens.length) {
             targetScreen = CF.screens[laneIndex].id;
-            node.style.top = (26 + laneIndex * ED_LANE_H + 4) + 'px';
+            node.style.top = (edLanes[laneIndex].y + 4) + 'px';
         }
         timeline.querySelectorAll('.ed-lane[data-screen-id]').forEach(lane => lane.classList.toggle('ed-lane-target', targetScreen != null && Number(lane.dataset.screenId) === Number(targetScreen)));
     }
@@ -415,19 +583,27 @@ function edSelect(idx) {
     if (window._edIdx != null && window._edIdx !== idx && $('#pInizio')) { edReadProps(window._edIdx); renderSceneEditor(); }
     const it = edItems()[idx]; if (!it) return;
     const p = $('#edProps');
-    const scr = CF.screens.find(s => s.id == it.screen_id);
     const filePath = it.file_path || it.config?.file_path || '';
-    p.innerHTML = `<div class="card ed-properties"><div class="ed-properties-head"><div><h3>${esc(edItemLabel(it))}</h3><span class="badge">${esc(it.tipo)}</span> ${edFileStatus(filePath)}</div></div>
+    const [label, glyph, color] = ELEMENTS[it.tipo];
+    p.innerHTML = `<div class="card ed-properties" style="--type:${color}">
+        <div class="ed-properties-head">
+            <span class="ed-symbol">${icon(glyph,22)}</span>
+            <div><small>ELEMENTO DI SCENA · ${idx + 1}</small><h3>${label}${filePath ? ' · ' + esc(CF.fileNames?.[filePath] || filePath.split('/').pop()) : ''}</h3></div>
+            ${edFileStatus(filePath)}
+            <button class="small remove-item" onclick="edDelete(${idx})" aria-label="Rimuovi">${icon('trash')} Rimuovi</button>
+        </div>
         <div class="ed-properties-grid">
         ${['video','image','audio'].includes(it.tipo) ? `<div class="ed-field ed-field-wide">${field('Percorso del file', `<input id="pFile" value="${esc(filePath)}" placeholder="Percorso sul server">`)}<small>Il file deve essere raggiungibile dal server.</small></div>` : ''}
         <div>${field('Inizio (s)', `<input id="pInizio" type="number" step="0.5" value="${it.inizio_sec}">`)}</div>
-        <div>${field('Durata (s, vuoto=automatica/permanente)', `<input id="pDur" type="number" step="0.5" value="${it.durata_sec ?? ''}">`)}</div>
+        ${it.tipo === 'note' ? '' : `<div><label for="pDur">Durata (s)</label><div class="ed-duration">
+            <input id="pDur" aria-label="Durata in secondi" type="number" min="0.01" step="any" placeholder="${it.tipo === 'delay' ? 'Secondi' : 'Manuale'}" value="${it.durata_sec ?? ''}" oninput="this.nextElementSibling?.setAttribute('aria-pressed',String(!this.value))">
+            ${it.tipo === 'delay' ? '' : `<button class="small" type="button" aria-pressed="${it.durata_sec == null}" onclick="$('#pDur').value='';edApplyProps(${idx})">∞ Fino allo stop</button>`}</div></div>`}
         <div>${field('Priorità', `<select id="pPrio"><option value="normale" ${it.priorita !== 'alta' ? 'selected' : ''}>Normale</option><option value="alta" ${it.priorita === 'alta' ? 'selected' : ''}>Alta</option></select>`)}</div>
         ${it.tipo !== 'audio' && it.tipo !== 'delay' && it.tipo !== 'note' ? `<div>${field('Schermo', `<select id="pScreen"><option value="">—</option>${CF.screens.map(s => `<option value="${s.id}" ${s.id == (it.screen_id || it.config?.screen_id || it.config?.screen_ids?.[0]) ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}</select>`)}</div>` : ''}
         ${it.tipo === 'video' ? `<div>${field('Audio incorporato', `<input id="pUseAudio" type="checkbox" ${(it.config?.use_embedded_audio) ? 'checked' : ''}>`)}</div>` : ''}
         ${it.tipo === 'audio' ? `<div>${field('Volume', `<input id="pVol" type="number" min="0" max="1" step="0.05" value="${it.config?.volume ?? 1}">`)}</div>` : ''}
         ${it.tipo === 'delay' ? `<div>${field('Ambito', `<select id="pScope"><option value="global" ${(it.config?.scope || 'global') === 'global' ? 'selected' : ''}>Globale</option><option value="lane" ${it.config?.scope === 'lane' ? 'selected' : ''}>Locale (corsia)</option></select>`)}</div>` : ''}
-        ${it.tipo === 'note' ? `<div style="grid-column:1/-1">${field('Testo', `<input id="pNoteText" value="${esc(it.config?.text || '')}" style="width:100%">`)}
+        ${it.tipo === 'note' ? `<div style="grid-column:1/-1">${field('Testo', `<textarea id="pNoteText" rows="3">${esc(it.config?.text || it.config?.testo || '')}</textarea>`)}
             ${field('Visibile per (secondi, vuoto = fino a lettura)', `<input id="pNoteTtl" type="number" min="0" step="1" value="${it.config?.durata_vis ?? ''}">`)}</div>` : ''}
         ${it.tipo === 'video' || it.tipo === 'image' || it.tipo === 'audio' ? `<div>${field('Transizione entrata (s)', `<input id="pTransIn" type="number" min="0" step="0.1" value="${it.config?.transizione_in ?? ''}" placeholder="0.4">`)}
         ${field('Transizione uscita (s)', `<input id="pTransOut" type="number" min="0" step="0.1" value="${it.config?.transizione_out ?? ''}" placeholder="0.4">`)}</div>` : ''}
@@ -437,10 +613,11 @@ function edSelect(idx) {
         <div>${field('Se sospeso', `<select id="pGobboRule"><option value="sospendi" ${(it.config?.suspend_rule || 'sospendi') === 'sospendi' ? 'selected' : ''}>Sospendi</option><option value="nascondi" ${it.config?.suspend_rule === 'nascondi' ? 'selected' : ''}>Nascondi</option></select>`)}</div>` : ''}
         ${it.tipo === 'screensaver' ? `<div>${field('File', `<input id="pSsFile" value="${esc(it.config?.file_path || it.file_path || '')}" style="width:100%" placeholder="percorso file">`)}</div>` : ''}
         </div>
-        <div style="margin-top:12px;display:flex;gap:8px">
-            <button class="danger small" onclick="edDelete(${idx})" title="Rimuovi" aria-label="Rimuovi">${icon('trash')}</button>
-            <button class="primary small" onclick="edApplyProps(${idx})" title="Applica modifiche al contenuto" aria-label="Applica modifiche al contenuto">${icon('save')}</button><span class="ed-apply-help">Applica le modifiche, poi salva la scena.</span>
+        <div class="ed-actions"><span>Salva la scena per conservare le modifiche.</span>
+            <button class="primary" onclick="edApplyProps(${idx})">${icon('save')} Applica modifiche</button>
         </div></div>`;
+    document.querySelectorAll('.ed-item').forEach(node => node.setAttribute('aria-pressed', String(+node.dataset.idx === idx)));
+    p.scrollIntoView?.({block:'nearest'});
     window._edIdx = idx;
 }
 
@@ -505,6 +682,7 @@ function edPickFile(path, tipo) {
     if (tipo === 'video') it.config.use_embedded_audio = true;
     const entry = ED.library.find(m => m.file_path === path);
     it.media_id = entry?.id || null;
+    if (Number(entry?.duration_sec) > 0) it.durata_sec = Number(entry.duration_sec);
     ED.scene.items.push(it);
     renderSceneEditor(); edSelect(ED.scene.items.length - 1);
 }
@@ -554,7 +732,9 @@ async function initLibrary() {
         <input id="libSearch" placeholder="Cerca file…" oninput="renderLib()">
         <select id="libType" onchange="renderLib()"><option value="">Tutti</option><option>VIDEO</option><option>FOTO</option><option>AUDIO</option></select>
         <div class="spacer" style="flex:1"></div>
-        <button class="primary" onclick="libRegister()" title="Registra file" aria-label="Registra file">${icon('plus')}</button>
+        <input hidden type="file" id="libFiles" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.mp4,.webm,.ogg,.mov,.mp3,.wav,.flac" onchange="libUpload(this.files)">
+        <button class="primary" id="libUpload" onclick="$('#libFiles').click()">Carica file</button>
+        <button onclick="libRegister()" title="Registra file" aria-label="Registra file">${icon('plus')}</button>
     </div>
     <div class="card" style="padding:0;overflow:auto"><table><thead><tr>
         <th>File</th><th>Tipo</th><th>Percorso</th><th>Dimensione</th><th>Stato</th><th></th>
@@ -573,6 +753,31 @@ function renderLib() {
         <td>${/^https?:\/\//i.test(m.file_path || '') ? '<span class="badge">Non verificato</span>' : m.exists === false ? `<span class="badge err">${icon('missing', 14)} File non trovato</span>` : '<span class="badge ok">Disponibile</span>'}</td>
         <td><button class="small danger" onclick="libDelete(${m.id})" title="Elimina file" aria-label="Elimina file">${icon('trash')}</button></td></tr>`).join('')
         || '<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:30px">Libreria vuota</td></tr>';
+}
+async function libUpload(files) {
+    if (!files.length) return;
+    const button = $('#libUpload');
+    button.disabled = true;
+    const failures = [];
+    let count = 0;
+    for (const file of files) {
+        button.textContent = `Caricamento ${++count}/${files.length}`;
+        try {
+            const body = new FormData();
+            body.append('file', file);
+            const response = await fetch('/api/media-library/upload', { method: 'POST', body });
+            const upload = await response.json();
+            if (upload.status !== 'ok') throw new Error(upload.message || 'Caricamento fallito');
+            const saved = await api('/api/cueflow/library/register', {
+                project_id: CF.projectId, file_path: upload.data.file_path
+            });
+            if (!saved.ok) throw new Error(saved.error || 'Registrazione fallita');
+        } catch (error) {
+            failures.push(file.name + ' — ' + error.message);
+        }
+    }
+    await initLibrary();
+    toast(failures.length ? failures.join(' · ') : 'Caricamento completato', !!failures.length);
 }
 async function libRegister() {
     const path = await cueDialog({ title: 'Registra file', message: 'Percorso del file sul server', value: '' }); if (!path) return;
@@ -730,11 +935,16 @@ async function initSettings() {
     const input = (id, label, content, full = false) => `<div class="settings-field${full ? ' full' : ''}"><label for="${id}">${label}</label>${content}</div>`;
     const card = (title, description, body, extra = '') => `<section class="card settings-card ${extra}"><header><h3>${title}</h3><p>${description}</p></header><div class="settings-body">${body}</div></section>`;
     page.innerHTML = `<div class="settings-page"><div class="settings-head"><h2>Impostazioni progetto</h2><p>Configura il progetto, le uscite e le regole dello spettacolo.</p></div>
-    <div class="settings-actions"><button class="primary" onclick="setSave()" title="Salva impostazioni" aria-label="Salva impostazioni">${icon('save', 18)}</button></div><div class="settings-grid">
+    <div class="settings-actions">
+        <input type="search" id="settingsSearch" aria-label="Cerca impostazioni" placeholder="Cerca impostazioni…">
+        <span id="settingsState" role="status"></span>
+        <button onclick="initSettings()">Annulla modifiche</button>
+        <button class="primary" onclick="setSave()" title="Salva impostazioni" aria-label="Salva impostazioni">${icon('save', 18)} Salva</button></div><div class="settings-grid">
     ${card('Generale', 'Nome e descrizione del progetto.',
-        input('setNome', 'Nome progetto', `<input id="setNome" value="${esc(d.nome || '')}">`, true) +
+        input('setNome', 'Nome progetto', `<input id="setNome" required maxlength="120" value="${esc(d.nome || '')}">`, true) +
         input('setDesc', 'Descrizione', `<textarea id="setDesc" rows="3">${esc(d.descrizione || '')}</textarea>`, true))}
     ${card('Audio', 'Controlla volume, dissolvenza e gestione della sorgente.',
+        input('setMaster', 'Uscita audio principale', `<select id="setMaster"><option value="">Primo schermo disponibile</option>${CF.screens.map(sc => `<option value="${sc.id}" ${imp.audio?.screen_id == sc.id ? 'selected' : ''}>${esc(sc.nome)}</option>`).join('')}</select>`, true) +
         input('setVol', 'Volume predefinito (0–1)', `<input id="setVol" type="number" min="0" max="1" step="0.05" value="${imp.audio?.volume ?? 1}">`) +
         input('setFade', 'Dissolvenza (secondi)', `<input id="setFade" type="number" min="0" step="0.1" value="${imp.audio?.fade ?? 0}">`) +
         input('setAudioRule', 'Quando la sorgente è occupata', `<select id="setAudioRule"><option value="attendi" ${(imp.audio?.on_busy || 'attendi') === 'attendi' ? 'selected' : ''}>Attendi</option><option value="escludi" ${imp.audio?.on_busy === 'escludi' ? 'selected' : ''}>Escludi</option></select>`, true))}
@@ -758,10 +968,21 @@ async function initSettings() {
     ${card('Notifiche', 'Decidi per quanto tempo restano visibili gli avvisi.', input('setToastDuration', 'Durata notifiche (secondi)', `<input id="setToastDuration" type="number" min="1" max="60" step="1" value="${imp.notifiche?.durata_sec ?? 5}">`, true))}
     ${card('Elimina progetto', 'L’operazione elimina definitivamente il progetto.', `<div class="settings-field full"><button class="danger" style="align-self:flex-start" onclick="setDelete()" title="Elimina progetto" aria-label="Elimina progetto">${icon('trash', 18)}</button></div>`, 'settings-danger')}
     </div></div>`;
+    const filter = $('#settingsSearch');
+    filter.oninput = () => {
+        const query = filter.value.trim().toLowerCase();
+        let found = false;
+        page.querySelectorAll('.settings-card').forEach(section => {
+            section.hidden = !section.textContent.toLowerCase().includes(query);
+            if (!section.hidden) found = true;
+        });
+        $('#settingsState').textContent = found ? '' : 'Nessun risultato';
+    };
+    $('.settings-grid').oninput = () => { $('#settingsState').textContent = 'Modifiche da salvare'; };
 }
 function collectImpostazioni() {
     const imp = JSON.parse(JSON.stringify(window._setImp && !Array.isArray(window._setImp) ? window._setImp : {}));
-    imp.audio = { ...(imp.audio || {}), volume: parseFloat($('#setVol')?.value ?? 1), fade: parseFloat($('#setFade')?.value ?? 0), on_busy: $('#setAudioRule')?.value || 'attendi' };
+    imp.audio = { ...(imp.audio || {}), screen_id: Number($('#setMaster').value) || null, volume: parseFloat($('#setVol')?.value ?? 1), fade: parseFloat($('#setFade')?.value ?? 0), on_busy: $('#setAudioRule')?.value || 'attendi' };
     imp.orologio = { ...(imp.orologio || {}), format: $('#setClkFmt')?.value || '24', show_date: $('#setClkDate')?.checked !== false, size: parseInt($('#setClkSize')?.value || 120, 10), position: $('#setClkPos')?.value || 'center' };
     imp.gobbo = { ...(imp.gobbo || {}), speed: parseFloat($('#setGobSpeed')?.value || 40), font_size: parseInt($('#setGobFont')?.value || 42, 10), color: $('#setGobColor')?.value || '#fff', background: $('#setGobBg')?.value || 'rgba(0,0,0,.55)' };
     imp.notifiche = { ...(imp.notifiche || {}), durata_sec: Math.max(1, Math.min(60, Number($('#setToastDuration')?.value) || 5)) };
@@ -770,23 +991,21 @@ function collectImpostazioni() {
     return imp;
 }
 async function setSave() {
+    $('#setNome').value = $('#setNome').value.trim();
+    const invalid = $('.settings-grid :invalid');
+    if (invalid) {
+        $('#settingsSearch').value = '';
+        $('#settingsSearch').oninput();
+        invalid.reportValidity();
+        return;
+    }
     const imp = collectImpostazioni();
     const r = await api('/api/cueflow/project/update', { id: CF.projectId, nome: $('#setNome').value, descrizione: $('#setDesc').value, impostazioni: imp });
-    if (r.ok) { window._setImp = imp; CF.notificationSeconds = imp.notifiche.durata_sec; }
+    if (r.ok) {
+        $('#settingsState').textContent = 'Salvato · riapri le uscite per aggiornare le impostazioni';
+        $('.app-header h1').textContent = $('#setNome').value;
+        window._setImp = imp; CF.notificationSeconds = imp.notifiche.durata_sec; }
     toast(r.ok ? 'Salvato' : (r.error || 'Errore'), !r.ok);
-}
-async function setSaveAux() {
-    const imp = collectImpostazioni();
-    const r = await api('/api/cueflow/project/update', { id: CF.projectId, impostazioni: imp });
-    window._setImp = imp;
-    toast(r.ok ? 'Impostazioni salvate' : (r.error || 'Errore'), !r.ok);
-}
-async function setSaveRules() {
-    const imp = collectImpostazioni();
-    imp.regole = { ...(imp.regole || {}), validita_sec: $('#setValidita')?.value === '' ? null : parseFloat($('#setValidita').value), ripresa: $('#setRipresa')?.value || 'esegui', oscura_gobbo: $('#setBlackGob')?.checked };
-    const r = await api('/api/cueflow/project/update', { id: CF.projectId, impostazioni: imp });
-    window._setImp = imp;
-    toast(r.ok ? 'Regole salvate' : (r.error || 'Errore'), !r.ok);
 }
 async function setDelete() {
     if (!await cueDialog({ title: 'Conferma', message: 'Eliminare definitivamente il progetto?', danger: true, confirmLabel: 'Conferma' })) return;
@@ -805,7 +1024,7 @@ async function initRegia() {
     <div class="reg-layout">
         <div class="reg-left">
             <div class="card reg-scenes" style="padding:10px;overflow:auto"><h3 style="font-size:14px;margin-bottom:8px;font-weight:700">Scene</h3><div id="regScenes"></div></div>
-            <div class="card reg-notes" style="padding:10px"><h3 style="font-size:14px;margin-bottom:8px;font-weight:700">Note</h3><div id="regNotes" style="font-size:13px"></div></div>
+            <div class="card reg-notes" style="padding:10px"><h3 style="font-size:14px;margin-bottom:8px;font-weight:700">Note</h3><div id="regNotes" aria-live="polite" style="font-size:13px"></div></div>
         </div>
         <div class="reg-center">
             <div id="regScreens" class="reg-screens"></div>
@@ -830,7 +1049,7 @@ async function initRegia() {
     try {
         const scaletta = await api(`/api/cueflow/scaletta?project_id=${CF.projectId}`);
         REG.timelineItems = scaletta.data || [];
-        if (REG.timelineItems.some(i => !i.config?.sequenza)) page.insertAdjacentHTML('afterbegin', `<div class="sequence-legacy">Questa scaletta usa ancora la programmazione precedente e può contenere scene sovrapposte. <a href="/project?id=${CF.projectId}&page=scaletta">Rivedi e converti la scaletta</a>.</div>`);
+        if (REG.timelineItems.some(i => !i.config?.sequenza)) page.insertAdjacentHTML('afterbegin', `<div class="sequence-legacy">Timeline attiva. Le scene possono sovrapporsi. <a href="/project?id=${CF.projectId}&page=scaletta">Modifica gli orari</a>.</div>`);
     } catch (e) { toast('Impossibile caricare la timeline', true); }
     await regPoll();
     REG_TIMER = setInterval(regPoll, 800);
@@ -855,17 +1074,22 @@ async function regPoll() {
     if (!st.ok) return;
     REG.state = st;
     renderRegia(st);
-    updateStatusBar();
+    updateStatusBar(st);
 }
 function renderRegia(st) {
     $('#regPos').textContent = 'Posizione ' + fmtT(st.posizione_sec || 0);
     $('#btnPause').style.display = st.scaletta_stato === 'esecuzione' ? '' : 'none';
     $('#btnResume').classList.toggle('hidden', st.scaletta_stato !== 'pausa');
     $('#btnStart').disabled = st.scaletta_stato !== 'ferma';
-    $('#btnProsegui').classList.toggle('hidden', !st.waiting_manual_pause);
+    const hold = st.sequence && st.runs.find(r => r.indefinite && r.scaletta_item_id);
+    const next = $('#btnProsegui');
+    next.classList.toggle('hidden', !st.waiting_manual_pause && !hold);
+    next.disabled = !!st.global_paused;
+    next.title = hold ? 'Termina ' + hold.label + ' e prosegui' : 'Prosegui';
+    next.lastChild.textContent = hold ? ' Prosegui · ∞ ' + fmtT(hold.elapsed_sec) : ' Prosegui';
     // scene buttons
     const runningScenes = (st.runs || []).filter(r => r.kind === 'scene').map(r => r.scene_id);
-    $('#regScenes').innerHTML = CF.scenes.map(s => {
+    const scenesHtml = CF.scenes.map(s => {
         const active = runningScenes.includes(s.id);
         const items = s.items || [];
         const screenIds = new Set();
@@ -878,30 +1102,47 @@ function renderRegia(st) {
         const hasAudio = items.some(i => i.tipo === 'audio' || (i.tipo === 'video' && i.config?.use_embedded_audio));
         const hasGobbo = items.some(i => i.tipo === 'gobbo');
         const bg = sceneColor(s, CF.scenes);
-        return `<button class="small regscene" style="display:block;width:100%;text-align:left;margin-bottom:8px;background:${bg};border-color:rgba(0,0,0,.25);color:${colorText(bg)};border-radius:8px;padding:10px;${active ? 'outline:2px solid #fff;outline-offset:1px' : ''}" onclick="regSceneStart(${s.id})" title="${active ? 'Interrompi' : 'Avvia'} ${esc(s.nome)}">
-            <span class="scene-title">${icon('play', 12)} <span>${esc(s.nome)}</span>${active ? '<span class="scene-state">In esecuzione</span>' : ''}</span>
-            <dl class="scene-details"><dt>Contenuti</dt><dd>${items.length}</dd><dt>Schermi</dt><dd>${screensUsed.length ? esc(screensUsed.join(', ')) : 'Nessuno'}</dd><dt>Audio</dt><dd>${hasAudio ? 'Presente' : 'Assente'}${hasGobbo ? ' · Gobbo presente' : ''}</dd><dt>Durata</dt><dd>${s.durata != null ? fmtT(s.durata) : 'Non determinata'}</dd></dl><span class="scene-action">${active ? 'Interrompi scena' : 'Avvia manualmente'}</span></button>`;
+        const notes = items.filter(i => i.tipo === 'note').length;
+        const cover = items.find(i => ['image','video','screensaver'].includes(i.tipo) && previewPath(i));
+        const source = cover && esc(mediaUrl(previewPath(cover)));
+        const thumb = !cover ? icon('blackscreen',22) : cover.tipo === 'video' || /\.(mp4|webm|mov)$/i.test(previewPath(cover))
+            ? `<video muted playsinline preload="metadata" src="${previewVideoUrl(cover)}"></video>` : `<img alt="" src="${source}">`;
+        return `<article class="scene-tile" style="--scene:${bg}" data-active="${active}">
+            <button class="show-preview" onclick="previewScene(${s.id})" aria-label="Anteprima ${esc(s.nome)}">
+                <span class="scene-thumb">${thumb}</span>
+                <span><strong>${esc(s.nome)}</strong><small>${active ? 'In onda' : 'Anteprima'} · ${s.indefinite ? '∞' : fmtTShort(s.durata)}</small></span>
+            </button>
+            <div class="scene-info">${esc(screensUsed.join(' · '))} ${hasAudio ? icon('audio') : ''} ${hasGobbo ? icon('gobbo') : ''}
+                ${notes ? `<button onclick="previewScene(${s.id})">${icon('message')} ${notes} ${notes === 1 ? 'nota' : 'note'}</button>` : ''}
+            </div>
+            <button class="small regscene" data-scene-id="${s.id}" aria-pressed="${active}" onclick="regSceneStart(${s.id})" aria-label="${active ? 'Interrompi' : 'Avvia'} ${esc(s.nome)}">
+            ${active ? icon('stop') + ' Interrompi scena' : icon('play') + ' Avvia manualmente'}</button></article>`;
     }).join('');
-    // screens
-    $('#regScreens').innerHTML = (st.screens || []).map(sc => {
+    if (REG.scenesHtml !== scenesHtml) {
+        $('#regScenes').innerHTML = scenesHtml;
+        REG.scenesHtml = scenesHtml;
+    }
+    const screensHtml = (st.screens || []).map(sc => {
         const occ = sc.occupant;
         let preview = '<div class="reg-preview-empty">Nessun contenuto</div>';
         if (occ && occ.file_path) {
             const isImg = /\.(png|jpe?g|gif|webp|svg)$/i.test(occ.file_path);
             const isVid = /\.(mp4|webm|mov|mkv|avi)$/i.test(occ.file_path);
-            if (isImg) preview = `<img src="${mediaUrl(occ.file_path)}" >`;
-            else if (isVid) preview = `<video src="${mediaUrl(occ.file_path)}" muted autoplay loop ></video>`;
+            if (isImg) preview = `<img src="${esc(mediaUrl(occ.file_path))}" >`;
+            else if (isVid) preview = `<video src="${esc(mediaUrl(occ.file_path))}" muted autoplay loop ></video>`;
             else preview = `<div class="reg-preview-empty">${esc(occ.item_tipo || occ.kind)}</div>`;
         } else if (occ) {
             preview = `<div class="reg-preview-empty">${esc(occ.text || occ.label || occ.item_tipo || '')}</div>`;
         }
-        const bs = st.black_screen && sc.include_black_screen ? '<div style="position:absolute;inset:0;background:#000;border-radius:6px"></div>' : '';
+        const bs = (sc.blackout || (st.black_screen && sc.include_black_screen)) && (occ?.item_tipo !== 'gobbo' || CF.blackGobbo) ? '<div style="position:absolute;inset:0;background:#000;border-radius:6px"></div>' : '';
         const susp = occ?.state === 'suspended' ? ' <span class="badge warn">sospeso</span>' : '';
-        return `<div class="card reg-screen">
+        return `<div class="card reg-screen" data-screen-id="${sc.id}">
             <div class="reg-screen-head"><b>${esc(sc.nome)}</b>
             <span style="display:flex;gap:4px">
-                <button class="small" onclick="regScreenMsg(${sc.id})" title="Messaggio di testo">${icon('message')}</button>
-                <button class="small" onclick="regScreenBlack(${sc.id},${sc.blackout ? 0 : 1})" title="Oscura">${icon(sc.blackout ? 'contrast' : 'blackscreen')}</button>
+                ${occ?.kind === 'message'
+                    ? `<button class="small" onclick="regCmd('message_hide',{screen_id:${sc.id}})">Rimuovi avviso</button>`
+                    : `<button class="small" onclick="regScreenMsg(${sc.id})" aria-label="Messaggio di testo su ${esc(sc.nome)}" title="Messaggio di testo">${icon('message')}</button>`}
+                <button class="small" onclick="regScreenBlack(${sc.id},${sc.blackout ? 0 : 1})" aria-label="${sc.blackout ? 'Ripristina' : 'Oscura'} ${esc(sc.nome)}" title="${sc.blackout ? 'Ripristina' : 'Oscura'}">${icon(sc.blackout ? 'contrast' : 'blackscreen')}</button>
             </span></div>
             <div class="reg-preview">${preview}${bs}</div>
             <div class="reg-screen-meta">${occ ? esc(occ.label || occ.item_tipo || '') + susp : '<span style="color:var(--muted)">Nessun contenuto</span>'}
@@ -910,6 +1151,19 @@ function renderRegia(st) {
             ${sc.suspended ? `<div style="font-size:11px;color:var(--yellow)">Sospeso: ${esc(sc.suspended.label || '')}</div>` : ''}
         </div>`;
     }).join('');
+    if (REG.screensHtml !== screensHtml) {
+        $('#regScreens').innerHTML = screensHtml;
+        REG.screensHtml = screensHtml;
+    }
+    for (const screen of st.screens || []) {
+        const video = $(`[data-screen-id="${screen.id}"] video`);
+        if (!video) continue;
+        const pos = Number(screen.occupant.pos) || 0;
+        const target = video.duration ? pos % video.duration : pos;
+        if (video.readyState && Math.abs(video.currentTime - target) > 0.6) video.currentTime = target;
+        if (st.global_paused || st.waiting_manual_pause) video.pause();
+        else if (video.paused) video.play().catch(() => {});
+    }
     // pannello info
     renderRegPanel(st);
     // timeline
@@ -947,7 +1201,7 @@ async function regSceneStart(id) {
 async function regScreenMsg(id) {
     const text = await cueDialog({ title: 'Messaggio sullo schermo', message: 'Inserisci il testo da mostrare.', value: '', confirmLabel: 'Continua' });
     if (!text?.trim()) return;
-    const stile = await cueDialog({ title: 'Stile del messaggio', choices: [['info','Informazione'],['warning','Avviso'],['error','Errore']], confirmLabel: 'Mostra' });
+    const stile = await cueDialog({ title: 'Stile del messaggio', choices: [['info','Base'],['warning','Generale'],['error','Urgente']], confirmLabel: 'Mostra' });
     if (stile === null) return;
     await regCmd('message', { screen_id: id, text: text.trim(), stile });
 }
@@ -957,10 +1211,16 @@ async function renderRegPanel(st) {
     const notes = (st.notifications || []).filter(n => n.kind === 'note');
     const confirms = (st.notifications || []).filter(n => n.kind === 'confirm');
     const pn = $('#regNotes');
-    if (pn) pn.innerHTML = notes.concat(confirms).map(n => `<div style="padding:8px;border:1px solid ${n.require_confirm ? 'var(--yellow)' : 'var(--border)'};border-radius:8px;margin-bottom:6px;background:var(--panel2)">
-        <div>${esc(n.text)}</div><div style="font-size:11px;color:var(--accent);margin-top:4px;font-variant-numeric:tabular-nums">${n.scene_label ? esc(n.scene_label) : ''}${n.require_confirm ? ' — richiede conferma' : ''}</div>
-        ${n.require_confirm ? `<button class="small" style="margin-top:6px" onclick="noteRead('${n.id}')">Letto</button>` : ''}</div>`).join('')
-        || '<div style="color:var(--muted)">Nessuna nota</div>';
+    const notices = notes.concat(confirms);
+    const signature = JSON.stringify(notices);
+    if (pn && signature !== REG.notesSignature) {
+        REG.notesSignature = signature;
+        pn.innerHTML = notices.map(n => `<article class="live-note">
+            <strong>${esc(n.scene_label || 'Regia')}${n.require_confirm ? ' · Conferma richiesta' : ''}</strong>
+            <p>${esc(n.text)}</p><button class="small" data-notice="${esc(n.id)}">Letto</button></article>`).join('')
+            || '<span style="color:var(--muted)">Le note appariranno al momento previsto. Puoi leggerle prima in Anteprima.</span>';
+        pn.querySelectorAll('button').forEach(btn => btn.onclick = () => noteRead(btn.dataset.notice));
+    }
     const pl = $('#regLogLive');
     if (pl) {
         const warns = [];
@@ -994,16 +1254,27 @@ function renderRegTimeline(st) {
     const sequenceMode = items.length > 0 && items.every(i => i.config?.sequenza);
     let estimatedStart = 0;
     let estimateUnavailable = false;
-    const add = (id, start, duration, name, color) => blocks.push({ id, start: Math.max(0, start), duration, name, color });
-    for (const it of items) {
+    let nextStart;
+    const add = (id, start, duration, name, color) => {
+        if (nextStart != null && start >= nextStart) return;
+        const span = nextStart == null ? duration : Math.min(duration ?? Infinity, nextStart - start);
+        blocks.push({ id, start: Math.max(0, start), duration: span, name, color });
+    };
+    for (const [index, it] of items.entries()) {
+        nextStart = st.sequence?.starts?.[items[index + 1]?.id];
         let start = scEffectiveStart(it, items);
         if (sequenceMode) {
+            const actual = st.sequence?.starts?.[it.id];
+            if (actual != null) {
+                estimatedStart = Number(actual);
+                estimateUnavailable = false;
+            }
             if (estimateUnavailable) continue;
             start = estimatedStart;
             if (it.tipo === 'scene') {
                 const scheduled = CF.scenes.find(s => s.id == it.scene_id);
-                if (scheduled?.durata == null) estimateUnavailable = true;
-                else estimatedStart += Number(scheduled.durata);
+                if (scheduled?.indefinite) estimateUnavailable = true;
+                else estimatedStart += Number(scheduled?.durata || 0);
             } else if (it.tipo === 'delay') estimatedStart += Number(it.durata_sec || 0);
             else if (it.tipo === 'manual_pause') estimateUnavailable = true;
         }
@@ -1019,7 +1290,7 @@ function renderRegTimeline(st) {
                 }
                 const duration = element.durata_sec == null ? null : Number(element.durata_sec);
                 const cfg = element.config || {};
-                const name = element.file_path ? element.file_path.split('/').pop() + ' · ' + scene.nome : scene.nome;
+                const name = element.file_path ? scene.nome + ' · ' + element.file_path.split('/').pop() : scene.nome;
                 const color = sceneColor(scene, CF.scenes);
                 if (['video', 'image'].includes(element.tipo) && element.screen_id) add('screen:' + element.screen_id, start + offset, duration, name, color);
                 if (element.tipo === 'audio' || (element.tipo === 'video' && cfg.use_embedded_audio)) add('audio', start + offset, duration, name, color);
@@ -1042,9 +1313,10 @@ function renderRegTimeline(st) {
             }
         }
     }
-    const scale = REG.timelineScale || 2;
+    REG.autoScale = Math.max(2, Math.min(20, (tl.clientWidth - 110) / 60));
+    const scale = REG.timelineScale || REG.autoScale;
     const end = Math.max(60, Number(st.posizione_sec || 0) + 10, ...blocks.map(b => b.start + Math.max(b.duration || 0, 10)));
-    const width = Math.max(600, Math.ceil(end * scale));
+    const width = Math.max(tl.clientWidth - 110, Math.ceil(end * scale));
     const tickStep = scale >= 4 ? 10 : scale >= 2 ? 30 : 60;
     const prevScroll = tl.scrollLeft;
     let html = `<div class="reg-timeline-grid" style="width:${width + 110}px"><div class="reg-ruler"><div class="reg-lane-name">Tempo</div><div class="reg-track">`;
@@ -1053,17 +1325,18 @@ function renderRegTimeline(st) {
     for (const lane of lanes) {
         html += `<div class="reg-lane"><div class="reg-lane-name" title="${esc(lane.label)}">${esc(lane.label)}</div><div class="reg-track">`;
         for (const block of blocks.filter(b => b.id === lane.id)) {
-            const durationLabel = block.duration == null ? 'durata non determinata' : fmtT(block.duration);
-            html += `<div class="reg-block${block.duration == null ? ' indefinite' : ''}" style="left:${block.start * scale}px;width:${Math.max(28, (block.duration || 0) * scale)}px;background:${block.color}" title="${esc(block.name)} · ${durationLabel}">${esc(block.name)}</div>`;
+            const durationLabel = block.duration == null ? 'durata infinita' : fmtT(block.duration);
+            html += `<div class="reg-block${block.duration == null ? ' indefinite' : ''}" style="left:${block.start * scale}px;width:${Math.max(2, (block.duration ?? (end - block.start)) * scale)}px;background:${block.color}" title="${esc(block.name)} · ${durationLabel}">${block.duration == null ? '∞ ' : ''}${esc(block.name)}</div>`;
         }
         html += '</div></div>';
     }
-    html += `<div class="reg-playhead" style="left:${110 + Math.max(0, Number(st.posizione_sec || 0)) * scale}px"></div></div>${estimateUnavailable ? '<p class="sequence-help" style="padding:6px 10px">Le voci successive a una durata non determinata non sono rappresentabili in anticipo.</p>' : ''}`;
+    html += `<div class="reg-playhead" style="left:${110 + Math.max(0, Number(st.posizione_sec || 0)) * scale}px"></div></div>${estimateUnavailable ? '<p class="sequence-help" style="padding:6px 10px">Le voci successive a una durata infinita non sono rappresentabili in anticipo.</p>' : ''}`;
     tl.innerHTML = html;
-    tl.scrollLeft = prevScroll;
+    const cursor = 110 + Number(st.posizione_sec || 0) * scale;
+    tl.scrollLeft = cursor > prevScroll + tl.clientWidth ? cursor - tl.clientWidth * 0.6 : prevScroll;
 }
 function regTimelineZoom(factor) {
-    REG.timelineScale = Math.max(0.5, Math.min(8, (REG.timelineScale || 2) * factor));
+    REG.timelineScale = Math.max(0.5, Math.min(48, (REG.timelineScale || REG.autoScale || 2) * factor));
     renderRegTimeline(REG.state || {});
 }
 function renderRegMixer(st) {

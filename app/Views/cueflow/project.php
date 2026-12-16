@@ -80,9 +80,16 @@ th{color:var(--muted);font-weight:600;font-size:12px}
 @media(min-width:901px){.reg-log{height:calc(100% + 24px)}}
 .ed-menu-anchor{position:relative}.ed-add-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:190px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.35)}.ed-add-menu button{display:block;width:100%;text-align:left;background:transparent;border:0;padding:7px 10px}.ed-add-menu button:hover{background:var(--panel2)}.ed-menu-label{padding:7px 10px 3px;color:var(--muted);font-size:11px}.ed-scene-meta{display:grid;grid-template-columns:1fr 2fr;gap:12px;margin-bottom:12px}.ed-scene-meta label,.ed-properties label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}.ed-scene-meta input:not([type=color]),.ed-properties input:not([type=checkbox]),.ed-properties select{width:100%;min-width:0}.ed-scene-meta input[type=color]{height:36px;width:62px;padding:3px}.ed-properties-head{display:flex;justify-content:space-between;margin-bottom:14px}.ed-properties-head h3{display:inline-block;font-size:15px;margin-right:8px}.ed-properties-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}.ed-properties-grid>div{min-width:0}.ed-field-wide{grid-column:1/-1}.ed-field small,.ed-apply-help{font-size:11px;color:var(--muted)}.ed-file-status{display:inline-flex;align-items:center;gap:4px;color:#ff9b9b;font-size:12px}.ed-file-ok{color:var(--mint)}.ed-apply-help{align-self:center}.ed-item:focus-visible{outline:2px solid white;outline-offset:2px}.sequence-item.sequence-scene{background:var(--seq-color);color:var(--seq-text);border-color:transparent}.sequence-scene .sequence-number,.sequence-scene .sequence-name small{color:inherit;opacity:.8}.sequence-scene .sequence-actions button:not(.danger){background:rgba(0,0,0,.25);color:#fff;border-color:transparent}@media(max-width:600px){.ed-scene-meta{grid-template-columns:1fr}.ed-field-wide{grid-column:auto}}
 .ed-timeline-help{color:var(--muted);font-size:12px;margin:0 0 7px}.ed-lane{transition:background .12s}.ed-lane.ed-lane-target{background:rgba(58,169,207,.24);outline:1px solid var(--cyan);outline-offset:-1px}.ed-item{touch-action:none}
+#scTimeline{background:var(--panel);border:1px solid var(--border);padding:14px;border-radius:12px;margin-bottom:16px}
+.sc-track{display:grid;grid-template-columns:minmax(90px,25%) 1fr;gap:12px;font-size:12px;line-height:30px}
+.sc-track span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-track div{position:relative;background:repeating-linear-gradient(90deg,var(--border) 0 1px,transparent 1px 10%)}
+.sc-track i{position:absolute;top:5px;height:20px;min-width:4px;border-radius:4px}
+.sequence-scene .sequence-duration{color:inherit}
 </style>
+<link rel="stylesheet" href="/cueflow/workspace.css?v=<?= filemtime(__DIR__ . '/../../../public/cueflow/workspace.css') ?>">
 </head>
-<body>
+<body class="<?= $page === 'regia' ? 'live-desk' : '' ?>">
 <header class="app-header">
     <a class="brand" href="/projects" title="Tutti i progetti"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3C10.6 3 3 10.6 3 20s7.6 17 17 17c5.9 0 11.2-3 14.2-7.6l-5.5-3.2c-1.9 3-5.1 4.8-8.7 4.8-6 0-10.9-4.9-10.9-11S14 9.1 20 9.1c3.6 0 6.8 1.8 8.7 4.8l5.5-3.2C31.2 6 25.9 3 20 3z" fill="#eef1f8"/><path d="M18.5 14.5v11l9.5-5.5z" fill="#52c4ef"/></svg>CueFlow</a>
     <h1><?= htmlspecialchars($project['nome']) ?></h1>
@@ -123,13 +130,16 @@ th{color:var(--muted);font-weight:600;font-size:12px}
 <script>
 window.CF = {
     projectId: <?= (int)$project['id'] ?>,
+    blackGobbo: <?= !empty($project['impostazioni']['regole']['oscura_gobbo']) ? 'true' : 'false' ?>,
     notificationSeconds: <?= (float)($project['impostazioni']['notifiche']['durata_sec'] ?? 5) ?>,
     projectName: <?= json_encode($project['nome'], JSON_UNESCAPED_UNICODE) ?>,
     page: <?= json_encode($page) ?>,
     sceneId: <?= (int)$sceneId ?>,
     screens: <?= json_encode(array_map(fn($s)=>['id'=>(int)$s['id'],'nome'=>$s['nome'],'include_black_screen'=>(int)$s['include_black_screen']], $project['screens'] ?? []), JSON_UNESCAPED_UNICODE) ?>,
-    scenes: <?= json_encode(array_map(fn($s)=>['id'=>(int)$s['id'],'nome'=>$s['nome'],'colore'=>$s['colore'] ?? null,'durata'=>$s['durata'] ?? null,'items'=>array_map(fn($i)=>['tipo'=>$i['tipo'],'screen_id'=>$i['screen_id']? (int)$i['screen_id']:null,'inizio_sec'=>(float)($i['inizio_sec'] ?? 0),'durata_sec'=>$i['durata_sec'] ?? null,'file_path'=>$i['file_path'] ?? null,'config'=>$i['config'] ?? []], $s['items'] ?? [])], $project['scenes'] ?? []), JSON_UNESCAPED_UNICODE) ?>,
-    gobboTexts: <?= json_encode(array_map(fn($g)=>['id'=>(int)$g['id'],'nome'=>$g['nome']], $project['gobbo_texts'] ?? []), JSON_UNESCAPED_UNICODE) ?>,
+    scenes: <?= json_encode(array_map(fn($s)=>['id'=>(int)$s['id'],'nome'=>$s['nome'],'descrizione'=>$s['descrizione'] ?? '', 'colore'=>$s['colore'] ?? null,'durata'=>$s['durata'] ?? null,'indefinite'=>$s['indefinite'],'items'=>array_map(fn($i)=>['tipo'=>$i['tipo'],'screen_id'=>$i['screen_id']? (int)$i['screen_id']:null,'inizio_sec'=>(float)($i['inizio_sec'] ?? 0),'durata_sec'=>$i['durata_sec'] ?? null,'file_path'=>$i['file_path'] ?? null,'config'=>$i['config'] ?? []], $s['items'] ?? [])], $project['scenes'] ?? []), JSON_UNESCAPED_UNICODE) ?>,
+    fileNames: <?= json_encode(array_column($project['library'] ?? [], 'file_name', 'file_path'), JSON_HEX_TAG) ?>,
+    screensaver: <?= json_encode($project['impostazioni']['salvaschermo']['default_file'] ?? '') ?>,
+    gobboTexts: <?= json_encode(array_map(fn($g)=>['id'=>(int)$g['id'],'nome'=>$g['nome'],'testo'=>$g['testo'] ?? ''], $project['gobbo_texts'] ?? []), JSON_UNESCAPED_UNICODE) ?>,
 };
 </script>
 <script>

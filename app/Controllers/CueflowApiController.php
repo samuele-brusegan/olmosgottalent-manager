@@ -209,8 +209,11 @@ class CueflowApiController extends ApiController
             $this->error('Nome scena obbligatorio');
         }
         $m = new Scene($this->db);
+        // Evita gap lock tra DELETE e INSERT di scene distinte anche a tabella vuota.
+        $this->db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $this->db->beginTransaction();
         try {
+            $this->db->prepare('SELECT id FROM scenes WHERE id = ? FOR UPDATE')->execute([$sceneId]);
             if ($metadata !== null) {
                 $m->update($sceneId, ['nome' => trim((string)$metadata['nome']), 'descrizione' => $metadata['descrizione'] ?? '']);
             }
@@ -275,8 +278,10 @@ class CueflowApiController extends ApiController
             $this->error('Impossibile modificare la Scaletta durante l\'esecuzione', 409);
         }
         $m = new Scaletta($this->db);
+        $this->db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $this->db->beginTransaction();
         try {
+            $this->db->prepare('SELECT id FROM projects WHERE id = ? FOR UPDATE')->execute([$pid]);
             $this->db->prepare('DELETE FROM scaletta_items WHERE project_id = ?')->execute([$pid]);
             foreach (($d['items'] ?? []) as $it) {
                 unset($it['id'], $it['created_at'], $it['updated_at'], $it['scene_nome'], $it['scene_colore'], $it['scene_ref']);
@@ -340,10 +345,30 @@ class CueflowApiController extends ApiController
     }
 
     /** Stato corrente + tick del motore (polling di Regia e Proiettore). */
+    /** Serializza i comandi e i tick delle diverse finestre dello stesso progetto. */
+    private function withExecutionLock(int $pid, callable $operation): array
+    {
+        $this->db->beginTransaction();
+        try {
+            $lock = $this->db->prepare('SELECT id FROM projects WHERE id = ? FOR UPDATE');
+            $lock->execute([$pid]);
+            if (!$lock->fetchColumn()) {
+                $this->db->rollBack();
+                return ['ok' => false, 'error' => 'Progetto non trovato'];
+            }
+            $result = $operation();
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
     public function executionState(): void
     {
         $pid = $this->pid();
-        $this->json($this->engine()->tick($pid));
+        $this->json($this->withExecutionLock($pid, fn() => $this->engine()->tick($pid)));
     }
 
     public function executionCommand(): void
@@ -352,7 +377,7 @@ class CueflowApiController extends ApiController
         $pid = (int)($d['project_id'] ?? 0);
         $cmd = (string)($d['command'] ?? '');
         $engine = $this->engine();
-        $result = match ($cmd) {
+        $result = $this->withExecutionLock($pid, fn() => match ($cmd) {
             'start' => $engine->start($pid),
             'simulation_start' => $engine->start($pid, true),
             'pause' => $engine->pause($pid),
@@ -375,7 +400,7 @@ class CueflowApiController extends ApiController
             ),
             'gobbo' => $engine->gobboCommand($pid, (string)($d['action'] ?? ''), $d['value'] ?? null),
             default => ['ok' => false, 'error' => 'Comando sconosciuto: ' . $cmd],
-        };
+        });
         $this->json($result, !empty($result['ok']) ? 200 : 400);
     }
 
@@ -407,7 +432,7 @@ class CueflowApiController extends ApiController
             $this->json(['ok' => true, 'id' => (int)$row['id']]);
             return;
         }
-        $real = realpath($path);
+        $real = Project::mediaPath($path);
         $size = $real && is_file($real) ? filesize($real) : null;
         $tipo = $this->guessMediaType($path);
         $stmt = $this->db->prepare(
@@ -442,13 +467,18 @@ class CueflowApiController extends ApiController
         $stmt = $this->db->prepare('SELECT file_path FROM media WHERE file_path = ? LIMIT 1');
         $stmt->execute([$path]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        $real = $row ? realpath((string)$row['file_path']) : false;
+        $real = $row ? Project::mediaPath($row['file_path']) : null;
         if (!$real || !is_file($real)) {
             http_response_code(404);
             return;
         }
         $size = filesize($real);
         $mime = mime_content_type($real) ?: 'application/octet-stream';
+        if (!preg_match('~^(audio|video|image)/~', $mime) || $mime === 'image/svg+xml') {
+            http_response_code(415);
+            return;
+        }
+        header('X-Content-Type-Options: nosniff');
         header('Content-Type: ' . $mime);
         header('Accept-Ranges: bytes');
         header('Cache-Control: private, max-age=3600');
@@ -511,7 +541,7 @@ class CueflowApiController extends ApiController
         foreach ($project['scenes'] as $s) {
             foreach ($s['items'] ?? [] as $it) {
                 $path = $it['file_path'] ?? null;
-                if ($path && !is_file($path)) {
+                if ($path && !Project::mediaPath($path)) {
                     $missing[] = ['scene' => $s['nome'], 'item' => $it['tipo'], 'file' => $path];
                 }
             }
@@ -529,8 +559,8 @@ class CueflowApiController extends ApiController
 
         // scene a durata non determinata
         foreach ($project['scenes'] as $s) {
-            if (($s['durata'] ?? null) === null && !empty($s['items'])) {
-                $report['avvisi'][] = "Scena «{$s['nome']}» ha durata non determinata";
+            if ($s['indefinite']) {
+                $report['info'][] = "Scena «{$s['nome']}» infinita. In sequenza premi Prosegui, in timeline interrompi la scena.";
             }
         }
 
@@ -597,14 +627,18 @@ class CueflowApiController extends ApiController
         $d = $this->getJsonInput();
         $pid = (int)($d['project_id'] ?? 0);
         $nid = (string)($d['id'] ?? '');
-        $rt = (new \App\Models\Cueflow\Execution($this->db))->runtime($pid);
-        foreach ($rt['notifications'] ?? [] as $i => $n) {
-            if (($n['id'] ?? '') === $nid) {
-                $rt['notifications'][$i]['read'] = true;
-                break;
+        $result = $this->withExecutionLock($pid, function () use ($pid, $nid) {
+            $execution = new \App\Models\Cueflow\Execution($this->db);
+            $rt = $execution->runtime($pid);
+            foreach ($rt['notifications'] ?? [] as $i => $note) {
+                if (($note['id'] ?? '') === $nid) {
+                    $rt['notifications'][$i]['read'] = true;
+                    $execution->save($pid, $rt);
+                    break;
+                }
             }
-        }
-        (new \App\Models\Cueflow\Execution($this->db))->save($pid, $rt);
-        $this->json(['ok' => true]);
+            return ['ok' => true];
+        });
+        $this->json($result);
     }
 }

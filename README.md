@@ -1,4 +1,6 @@
 # StageMaster
+[Guida a CueFlow, spettacolo dimostrativo e comandi JSON](docs/06_regia_e_automazione.md)
+
 
 Talent Show Management System - A comprehensive web application for managing talent shows, including talent scheduling, media playback, screen management, and technical notes.
 

@@ -25,6 +25,7 @@ class Scene
         $scenes = $stmt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($scenes as &$s) {
             $s['items'] = $this->items((int)$s['id']);
+            $s['indefinite'] = self::isIndefinite($s['items']);
             $s['durata'] = $this->calcDuration($s['items']);
         }
         return $scenes;
@@ -39,6 +40,7 @@ class Scene
             return null;
         }
         $row['items'] = $this->items($id);
+        $row['indefinite'] = self::isIndefinite($row['items']);
         $row['durata'] = $this->calcDuration($row['items']);
         return $row;
     }
@@ -97,7 +99,7 @@ class Scene
         foreach ($rows as &$r) {
             $r['config'] = $r['config'] ? json_decode($r['config'], true) : null;
             $path = $r['file_path'] ?? ($r['config']['file_path'] ?? null);
-            $r['file_exists'] = $path && !preg_match('~^https?://~i', $path) ? is_file($path) : null;
+            $r['file_exists'] = $path && !preg_match('~^https?://~i', $path) ? Project::mediaPath($path) !== null : null;
         }
         return $rows;
     }
@@ -153,6 +155,16 @@ class Scene
         $this->db->prepare('DELETE FROM scene_items WHERE id = ?')->execute([$itemId]);
     }
 
+    public static function isIndefinite(array $items): bool
+    {
+        foreach ($items as $item) {
+            if (!in_array($item['tipo'], ['note', 'delay'], true) && ($item['durata_sec'] ?? null) === null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Durata della scena (par. 3.5): massimo di inizio effettivo + durata.
      * Restituisce null se la scena ha durata non determinata.
@@ -160,7 +172,9 @@ class Scene
     public static function calcDuration(array $items): ?float
     {
         $max = 0.0;
-        $indeterminate = false;
+        if (self::isIndefinite($items)) {
+            return null;
+        }
         // Ritardi globali: ogni item che inizia dopo un ritardo globale
         // slitta della sua durata (somma dei ritardi precedenti).
         $globalDelays = [];
@@ -181,17 +195,9 @@ class Scene
             }
             $dur = $it['durata_sec'] !== null ? (float)$it['durata_sec'] : null;
             if ($dur === null) {
-                // solo i contenuti che occupano una risorsa possono rendere
-                // la scena a durata non determinata (par. 3.5)
-                if (!in_array($it['tipo'] ?? '', ['note', 'delay'], true)) {
-                    $indeterminate = true;
-                }
                 continue;
             }
             $max = max($max, $inizio + $dur);
-        }
-        if ($indeterminate) {
-            return null;
         }
         return $max > 0 ? $max : null;
     }

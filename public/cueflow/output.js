@@ -22,7 +22,7 @@ async function boot() {
     ]);
     PROJECT = p.data || {};
     (g.data || []).forEach(t => GOBBO_TEXTS[t.id] = t);
-    setInterval(poll, 400);
+
     poll();
 }
 const settings = () => PROJECT?.impostazioni || {};
@@ -35,14 +35,18 @@ async function poll() {
         STATE = st;
         $('#simBanner').style.display = st.simulazione ? 'block' : 'none';
         render();
-    } catch (e) { /* rete: riprova al prossimo tick */ }
+    } catch (e) {
+        console.warn('Stato uscita non disponibile', e);
+    } finally {
+        setTimeout(poll, 400);
+    }
 }
 
 /* ---------- rendering ---------- */
 
 function occupantFor(st) {
     const sc = (st.screens || []).find(s => +s.id === SID);
-    return sc ? sc : null;
+    return sc || null;
 }
 
 function isMediaPath(p) {
@@ -59,28 +63,28 @@ function contentHtml(occ) {
     if (!occ) return { html: '<div id="neutral">Nessun contenuto</div>', media: null };
     const tipo = occ.item_tipo || occ.kind || '';
     const cfg = occ.config || {};
-    const path = occ.file_path || cfg.file_path || '';
+    const path = occ.file_path || cfg.file_path || (tipo === 'screensaver' && settings().salvaschermo?.default_file) || '';
     switch (tipo) {
         case 'video':
-            if (isMediaPath(path)) return { html: `<video id="mainMedia" src="${mediaUrl(path)}" autoplay></video>`, media: 'video' };
-            if (isImagePath(path)) return { html: `<img id="mainMedia" src="${mediaUrl(path)}">`, media: 'image' };
+            if (isMediaPath(path)) return { html: `<video id="mainMedia" src="${esc(mediaUrl(path))}" muted></video>`, media: 'video' };
+            if (isImagePath(path)) return { html: `<img id="mainMedia" src="${esc(mediaUrl(path))}">`, media: 'image' };
             return { html: `<div id="neutral">${esc(path || occ.label || 'video')}</div>`, media: null };
         case 'image':
-            if (isImagePath(path) || isMediaPath(path)) return { html: `<img id="mainMedia" src="${mediaUrl(path)}">`, media: 'image' };
+            if (isImagePath(path) || isMediaPath(path)) return { html: `<img id="mainMedia" src="${esc(mediaUrl(path))}">`, media: 'image' };
             return { html: `<div id="neutral">${esc(path || 'immagine')}</div>`, media: null };
         case 'message':
             return { html: `<div id="msg" class="${esc(occ.stile || 'info')}">${esc(occ.text || '')}</div>`, media: null };
         case 'screensaver':
-            if (isMediaPath(path)) return { html: `<video id="mainMedia" src="${mediaUrl(path)}" autoplay loop muted></video>`, media: 'video' };
-            if (isImagePath(path)) return { html: `<img id="mainMedia" src="${mediaUrl(path)}">`, media: 'image' };
+            if (isMediaPath(path)) return { html: `<video id="mainMedia" src="${esc(mediaUrl(path))}" autoplay loop muted></video>`, media: 'video' };
+            if (isImagePath(path)) return { html: `<img id="mainMedia" src="${esc(mediaUrl(path))}">`, media: 'image' };
             return { html: '<div id="neutral">Salvaschermo non configurato</div>', media: null };
         case 'clock':
-            return { html: '<div id="clock"></div>', media: 'clock' };
+            return { html: clockHtml(), media: 'clock' };
         case 'gobbo':
             return { html: gobboHtml(occ), media: 'gobbo' };
         default:
-            if (path && isMediaPath(path)) return { html: `<video id="mainMedia" src="${mediaUrl(path)}" autoplay></video>`, media: 'video' };
-            if (path && isImagePath(path)) return { html: `<img id="mainMedia" src="${mediaUrl(path)}">`, media: 'image' };
+            if (path && isMediaPath(path)) return { html: `<video id="mainMedia" src="${esc(mediaUrl(path))}" muted></video>`, media: 'video' };
+            if (path && isImagePath(path)) return { html: `<img id="mainMedia" src="${esc(mediaUrl(path))}">`, media: 'image' };
             return { html: `<div id="neutral">${esc(occ.label || tipo || 'contenuto')}</div>`, media: null };
     }
 }
@@ -120,37 +124,30 @@ function gobboHtml(occ) {
 
 function clockHtml() {
     const o = settings().orologio || {};
-    const fmt = o.format || '24';
-    const withDate = o.show_date !== false;
-    const size = (o.size || 120);
-    const pos = o.position || 'center';
-    const posCss = pos === 'top' ? 'top:4vh' : pos === 'bottom' ? 'bottom:4vh' : 'top:50%;transform:translateY(-50%)';
-    return `<div id="clock" style="${posCss};width:100%;font-size:${size}px">--:--</div><div id="clockDate" style="position:absolute;top:50%;transform:translateY(calc(-50% + ${size * 0.7}px));width:100%;text-align:center;font-size:${Math.round(size * 0.35)}px;color:#ccc"></div>`;
+    const pos = ['top', 'bottom'].includes(o.position) ? o.position : 'center';
+    const date = o.show_date === false ? '' : '<div id="clockDate"></div>';
+    return `<div class="clock-face ${pos}" style="font-size:min(${Number(o.size) || 120}px,22vh,14vw)">${date}<div id="clock"></div></div>`;
 }
 
 function render() {
-    const st = STATE; if (!st) return;
+    const st = STATE;
     const sc = occupantFor(st);
-    if (!sc) return;
+    if (!sc || st.simulazione) {
+        setStage(st.simulazione ? '<div id="black"></div>' : '<div class="signal-error">Nessun segnale in ingresso</div>', 'offline');
+        $('#gobboOverlay')?.remove();
+        stopAudio();
+        return;
+    }
     const occ = sc.occupant;
     const hideGobbo = !!(settings().regole || {}).oscura_gobbo;
     const globalBlack = st.black_screen && sc.include_black_screen !== false && (!isGobboOcc(occ) || hideGobbo);
 
-    // badge di stato
-    $('#badge').textContent = [sc.nome, occ ? (occ.label || occ.item_tipo) : ''].filter(Boolean).join(' — ');
-    $('#status').textContent = st.scaletta_stato + (st.simulazione ? ' • SIM' : '');
-
-    // black screen: il gobbo non viene oscurato (salvo impostazione)
     const hideForBlack = globalBlack || (sc.blackout && (!isGobboOcc(occ) || hideGobbo));
-    if (hideForBlack) {
-        if (LAST_SIG !== '__black__') { setStage('<div id="black"></div>', '__black__'); }
-        renderOverlayGobbo(st);
-        return;
-    }
-
-    const sig = occ ? JSON.stringify([occ.run, occ.item_tipo, occ.file_path, occ.text, occ.scroll_paused ? 1 : 0]) : 'none';
+    $('#stage').style.visibility = hideForBlack ? 'hidden' : 'visible';
+    // Il nero nasconde il quadro, ma lascia avanzare video e audio.
+    const sig = occ ? JSON.stringify([occ.run, occ.item_idx, occ.item_tipo, occ.file_path, occ.text, occ.scroll_paused ? 1 : 0]) : 'none';
     if (sig !== LAST_SIG) {
-        const outMs = transitionOutMs(occ);
+        const outMs = !occ || !$('#stage').querySelector('#mainMedia') ? 0 : transitionOutMs(occ);
         const { html } = contentHtml(occ);
         swapStage(html, sig, outMs);
     }
@@ -173,6 +170,8 @@ function transitionInMs(occ) {
 }
 
 function setStage(html, sig) {
+    clearTimeout(FADE);
+    $('#stage').style.visibility = 'visible';
     $('#stage').innerHTML = html;
     LAST_SIG = sig;
     const el = $('#stage').firstElementChild;
@@ -181,8 +180,11 @@ function setStage(html, sig) {
 
 function swapStage(html, sig, outMs) {
     const stage = $('#stage');
+    clearTimeout(FADE);
+    LAST_SIG = sig;
     const prev = stage.firstElementChild;
     const doSwap = () => {
+        FADE = null;
         stage.innerHTML = html;
         const el = stage.firstElementChild;
         if (el) {
@@ -197,7 +199,7 @@ function swapStage(html, sig, outMs) {
     if (prev && outMs > 0) {
         prev.style.transition = `opacity ${outMs / 1000}s`;
         prev.style.opacity = '0';
-        setTimeout(doSwap, outMs);
+        FADE = setTimeout(doSwap, outMs);
     } else {
         doSwap();
     }
@@ -209,13 +211,15 @@ function currentOcc() {
 
 function afterMount() {
     const v = $('#mainMedia');
-    if (v && v.tagName === 'VIDEO') {
-        const occ = currentOcc();
-        if (occ && occ.pos > 0.2) {
-            v.addEventListener('loadedmetadata', () => { try { v.currentTime = occ.pos; } catch (e) {} }, { once: true });
-        }
-        applyAudioCtrl(v);
+    if (v) {
+        v.addEventListener('error', () => {
+            if (v.isConnected && v === $('#mainMedia')) {
+                setStage('<div class="signal-error">Nessun ingresso video</div>', LAST_SIG);
+            }
+        }, { once: true });
+        if (v.tagName === 'VIDEO') syncPlayback(v, currentOcc());
     }
+    updateDynamic(currentOcc());
     tickClock();
 }
 
@@ -226,30 +230,51 @@ function applyAudioCtrl(mediaEl) {
     mediaEl.muted = !!ctrl.muted;
 }
 
-function applyAudio(st, occ, sc) {
-    // audio indipendente: l'occupante della risorsa audio
+function stopAudio() {
+    $('#enableAudio').hidden = true;
+    const audio = $('#cfAudio');
+    if (audio) { audio.pause(); audio.remove(); }
+}
+
+function syncPlayback(media, occ) {
+    if (!occ) return;
+    media.loop = occ.durata_sec == null || occ.item_tipo === 'screensaver';
+    if (media.tagName === 'AUDIO') applyAudioCtrl(media);
+    else media.muted = true;
+    const elapsed = Number(occ.pos) || 0;
+    const pos = media.loop && media.duration ? elapsed % media.duration : elapsed;
+    if (media.readyState && Math.abs(media.currentTime - pos) > 0.6) media.currentTime = pos;
+    if (STATE.global_paused || STATE.waiting_manual_pause || occ.state === 'suspended') {
+        media.pause();
+    } else if (media.paused && !media.ended) {
+        media.play().then(() => {
+            if (media.id === 'cfAudio') $('#enableAudio').hidden = true;
+        }).catch(error => {
+            if (media.isConnected && error.name === 'NotAllowedError') $('#enableAudio').hidden = false;
+        });
+    }
+}
+
+function applyAudio(st, occ) {
     const aud = st.audio?.occupant;
-    let a = document.getElementById('cfAudio');
-    if (aud && isAudioPath(aud.file_path)) {
+    // Un solo schermo riproduce la risorsa audio, anche per la traccia di un video.
+    const selected = st.screens.find(sc => Number(sc.id) === Number(settings().audio?.screen_id));
+    const master = Number((selected || st.screens[0])?.id) === SID;
+    if (master && aud && (isAudioPath(aud.file_path) || isMediaPath(aud.file_path))) {
+        let a = $('#cfAudio');
         if (!a) {
             a = document.createElement('audio');
-            a.id = 'cfAudio'; a.autoplay = true; a.style.display = 'none';
+            a.id = 'cfAudio';
             document.body.appendChild(a);
         }
         const src = mediaUrl(aud.file_path);
         if (a.dataset.src !== src) { a.src = src; a.dataset.src = src; }
-        const pos = aud.pos || 0;
-        if (Math.abs((a.currentTime || 0) - pos) > 1.5) { try { a.currentTime = pos; } catch (e) {} }
-        a.play().catch(() => {});
-        applyAudioCtrl(a);
-    } else if (a) {
-        a.remove();
+        syncPlayback(a, aud);
+    } else {
+        stopAudio();
     }
-    // volume/muto anche sul video principale
-    const v = $('#mainMedia');
-    if (v && v.tagName === 'VIDEO' && occ && occ.item_tipo === 'video') {
-        applyAudioCtrl(v);
-    }
+    const video = $('video#mainMedia');
+    if (video && !FADE) syncPlayback(video, occ);
 }
 
 function updateDynamic(occ) {
@@ -268,11 +293,13 @@ function tickClock() {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
-    const ss = String(now.getSeconds()).padStart(2, '0');
-    c.textContent = (o.format === '12' ? `${((now.getHours() + 11) % 12) + 1}:${mm} ${now.getHours() >= 12 ? 'PM' : 'AM'}` : `${hh}:${mm}:${ss}`);
+
+    c.textContent = (o.format === '12' ? `${((now.getHours() + 11) % 12) + 1}:${mm} ${now.getHours() >= 12 ? 'PM' : 'AM'}` : `${hh}\n${mm}`);
     const d = $('#clockDate');
     if (d && o.show_date !== false) {
-        d.textContent = now.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        const day = now.toLocaleDateString('it-IT', { weekday: 'long' });
+        const month = now.toLocaleDateString('it-IT', { month: 'long' });
+        d.innerHTML = `${day}<strong>${now.getDate()}</strong>${month}`;
     }
 }
 setInterval(tickClock, 500);
@@ -306,6 +333,7 @@ function renderOverlayGobbo(st) {
 /* ---------- comandi da tastiera (par. 8.4) ---------- */
 
 document.addEventListener('keydown', e => {
+    if (STATE?.simulazione) return;
     const gobboActive = STATE?.gobbo?.occupant || (STATE?.screens || []).some(s => s.occupant?.item_tipo === 'gobbo');
     if (!gobboActive) return;
     const cmd = { ArrowUp: ['gobbo', { action: 'up' }], ArrowDown: ['gobbo', { action: 'down' }],
@@ -317,5 +345,9 @@ function speedNow() {
     const g = STATE?.gobbo?.occupant;
     return g?.scroll_speed || settings().gobbo?.speed || 40;
 }
+
+$('#enableAudio').addEventListener('click', () => {
+    if (STATE && !STATE.simulazione) applyAudio(STATE, currentOcc());
+});
 
 boot();

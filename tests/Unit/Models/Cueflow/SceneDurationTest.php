@@ -52,6 +52,14 @@ class SceneDurationTest extends TestCase
         $this->assertSame(20.0, $this->duration($items));
     }
 
+    public function testOnlyPermanentResourcesRequireManualAdvance(): void
+    {
+        $this->assertFalse(Scene::isIndefinite([]));
+        $this->assertFalse(Scene::isIndefinite([['tipo' => 'note', 'durata_sec' => null]]));
+        $this->assertFalse(Scene::isIndefinite([['tipo' => 'gobbo', 'durata_sec' => 12]]));
+        $this->assertTrue(Scene::isIndefinite([['tipo' => 'gobbo', 'durata_sec' => null]]));
+    }
+
     public function testEmptySceneHasNoDuration(): void
     {
         $this->assertNull(Scene::calcDuration([]));

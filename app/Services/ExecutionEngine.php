@@ -91,6 +91,13 @@ class ExecutionEngine
     public function prosegui(int $projectId): array
     {
         $rt = $this->exec->runtime($projectId);
+        if (empty($rt['waiting_manual_pause']) && isset($rt['sequence']) && empty($rt['global_paused'])) {
+            foreach ($rt['runs'] ?? [] as $run) {
+                if (!empty($run['indefinite']) && isset($run['scaletta_item_id'])) {
+                    return $this->stopScene($projectId, (int)$run['scene_id']);
+                }
+            }
+        }
         if (empty($rt['waiting_manual_pause'])) {
             return ['ok' => false, 'error' => 'Nessuna pausa manuale da superare'];
         }
@@ -413,6 +420,10 @@ class ExecutionEngine
             $sequenceItems = (new Scaletta($this->db))->forProject($projectId);
             if ($sequenceItems && count(array_filter($sequenceItems, static fn($item) => !empty($item['config']['sequenza']))) === count($sequenceItems)) {
                 $this->fireSequence($projectId, $rt, $sequenceItems, $dt);
+                if (!empty($rt['sequence']['finished'])) {
+                    $this->stop($projectId);
+                    return $this->snapshot($projectId);
+                }
             } else {
                 $this->fireScaletta($projectId, $rt, $position);
             }
@@ -459,6 +470,9 @@ class ExecutionEngine
             $seq['index']++;
         }
         $item = $items[$seq['index']] ?? null;
+        if ($item) {
+            $seq['starts'][$item['id']] = (float)$rt['position'];
+        }
         if (!$item) {
             $seq['finished'] = true;
             $this->log->log($projectId, 'fine', 'Scaletta terminata');
@@ -674,6 +688,7 @@ class ExecutionEngine
         }
         if (empty($run['scene_items'])) {
             $run['scene_items'] = (new Scene($this->db))->items((int)$run['scene_id']);
+            $run['indefinite'] = Scene::isIndefinite($run['scene_items']);
             // calcola shift da ritardi globali
             $delays = [];
             foreach ($run['scene_items'] as $it) {
@@ -710,7 +725,7 @@ class ExecutionEngine
                     $ttl = isset($cfg['durata_vis']) && $cfg['durata_vis'] !== null && $cfg['durata_vis'] !== ''
                         ? (float)$cfg['durata_vis'] : null;
                     $rt['notifications'][] = [
-                        'id' => 'scnote_' . ($it['id'] ?? spl_object_id((object)$it)) . '_' . $idx,
+                        'id' => 'scnote_' . $runId . '_' . $idx . '_' . $this->nextOrder($rt),
                         'kind' => 'note',
                         'text' => $cfg['text'] ?? $cfg['testo'] ?? 'Nota',
                         'require_confirm' => !empty($cfg['require_confirm']),
@@ -861,8 +876,8 @@ class ExecutionEngine
                 }
                 $slot['occupant'] = $occ;
             }
-            if (($occ['item_tipo'] ?? '') === 'message' || $this->isGobbo($occ)) {
-                continue; // messaggi e gobbo non hanno durata
+            if (($occ['kind'] ?? '') === 'message') {
+                continue;
             }
             $dur = $occ['durata_sec'] ?? null;
             $occ['pos'] = ($occ['pos'] ?? 0) + $dt;
@@ -907,6 +922,9 @@ class ExecutionEngine
     {
         $rt['resources'] ??= [];
         foreach ($rt['resources'] as $res => &$slot) {
+            if (($slot['suspended']['run'] ?? null) === $runId) {
+                unset($slot['suspended']);
+            }
             $occ = $slot['occupant'] ?? null;
             if ($occ && ($occ['run'] ?? null) === $runId) {
                 unset($slot['occupant']);
@@ -1205,6 +1223,9 @@ class ExecutionEngine
                 'scene_id' => $run['scene_id'] ?? null,
                 'state' => $run['state'] ?? 'running',
                 'delay_left' => $run['delay_left'] ?? 0,
+                'indefinite' => !empty($run['indefinite']),
+                'elapsed_sec' => round($run['scene_pos'] ?? 0, 2),
+                'scaletta_item_id' => $run['scaletta_item_id'] ?? null,
             ];
         }
 
@@ -1213,6 +1234,7 @@ class ExecutionEngine
             'project_id' => $projectId,
             'scaletta_stato' => $row['scaletta_stato'] ?? 'ferma',
             'simulazione' => !empty($rt['simulazione']),
+            'sequence' => $rt['sequence'] ?? null,
             'posizione_sec' => (float)($rt['posizione_sec'] ?? ($row['posizione_sec'] ?? 0)),
             'waiting_manual_pause' => !empty($rt['waiting_manual_pause']),
             'global_paused' => !empty($rt['global_paused']),
@@ -1247,6 +1269,7 @@ class ExecutionEngine
             'priorita' => $occ['priorita'] ?? 'normale',
             'file_path' => $occ['file_path'] ?? null,
             'media_id' => $occ['media_id'] ?? null,
+            'item_idx' => $occ['item_idx'] ?? null,
             'item_tipo' => $occ['item_tipo'] ?? ($occ['element_type'] ?? null),
             'text' => $occ['text'] ?? null,
             'stile' => $occ['stile'] ?? null,
